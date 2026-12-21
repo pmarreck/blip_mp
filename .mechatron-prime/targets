@@ -12,3 +12,7 @@ checks.x86_64-linux.division-probe-cli
 checks.x86_64-linux.multiplication-probe-cli
 checks.x86_64-linux.gold-probe-cli
 checks.x86_64-linux.powm-probe-cli
+checks.x86_64-linux.demo-wasm
+checks.x86_64-linux.demo-elm
+checks.x86_64-linux.pages
+checks.x86_64-linux.demo-browser

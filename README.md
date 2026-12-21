@@ -1,5 +1,7 @@
 # blip_mp
 
+[**Explore the interactive demo**](https://pmarreck.github.io/blip_mp/README.html) · Compare CPU time with GMP and try the BLIP byte calculator.
+
 [![Mechatron Prime CI](https://img.shields.io/endpoint?url=https%3A%2F%2Fthelio-nixos.tail66c90.ts.net%2Fbadges%2Fblip_mp.json&style=for-the-badge)](https://thelio-nixos.tail66c90.ts.net/mechatron-prime/)
 
 A pure-Zig arbitrary-precision arithmetic library built on BDFN (Benevolent Dictator For Now)'s
@@ -168,7 +170,9 @@ ARM64/x86_64. The current migration was executed and measured on Linux x86_64;
 historical runs do not establish current cross-platform verification.
 
 The core currently needs libc for cached division scratch even when a caller
-supplies another allocator. Freestanding Wasm and 32-bit builds are outside the
+supplies another allocator. The browser demo compiles only the byte kernels for
+addition, subtraction and multiplication. Full freestanding Wasm and
+32-bit builds are outside the
 current target set; the [porting findings](docs/plan_context/freestanding-wasm.md)
 record the allocator and width barriers.
 
@@ -192,3 +196,15 @@ marked as untested. Execution status lives in [PLAN.md](PLAN.md).
 ---
 
 *See [SPEC.md](SPEC.md) for the original design hypothesis, [RESULTS.md](RESULTS.md) for the comprehensive technical writeup, [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md) for per-run history, [PLAN.md](PLAN.md) for the milestone checklist, and [CODE_MINIMAP.md](CODE_MINIMAP.md) for the per-file index.*
+
+## Build the interactive demo
+
+Run `nix build .#pages -o result-pages` and open `result-pages/README.html`.
+The page embeds the optimized Elm app, the Zig WebAssembly kernels and data
+from the checked-in CPU benchmarks. Both Pages entry points use the same HTML.
+The calculator accepts signed integers of up to 300 decimal digits per operand.
+
+GitHub Pages serves `docs/` on `yolo`. To refresh it on Linux x86-64, run
+`cp -R --no-preserve=mode result-pages/. docs/`
+after building. Run `./test` before committing. Linux checks use pinned
+Chromium and Playwright to exercise the optimized page in a browser.

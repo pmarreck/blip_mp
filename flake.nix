@@ -91,6 +91,10 @@
 					'';
 				};
 
+				packages.demo-app = import ./web { inherit pkgs; };
+				packages.pages = import ./web/site.nix { inherit pkgs; app = self.packages.${system}.demo-app; wasm = self.packages.${system}.demo-wasm; };
+				packages.demo-browser = pkgs.playwright-driver;
+				packages.elm-format = pkgs.elmPackages.elm-format;
 				packages.demo-wasm = import ./web/wasm.nix { inherit pkgs zig; };
 				packages.add-probe = pkgs.stdenv.mkDerivation {
 					pname = "${pname}-add-probe";
@@ -186,7 +190,11 @@
 					'';
 				};
 
-				checks = {
+				checks = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+					demo-browser = import ./web/browser.nix { inherit pkgs; site = self.packages.${system}.pages; };
+				} // {
+					pages = self.packages.${system}.pages;
+					demo-elm = import ./web/checks.nix { inherit pkgs; };
 					demo-wasm = self.packages.${system}.demo-wasm;
 					build = self.packages.${system}.default;
 					zig-test-runner = pkgs.runCommand "${pname}-zig-test-runner-controls" {} ''

@@ -6,10 +6,15 @@ set -u
 
 started=$SECONDS
 system=$(nix eval --raw --impure --expr 'builtins.currentSystem') || exit 1
+browser=()
+if [[ $system == *-linux ]]; then browser=(".#checks.$system.demo-browser"); fi
 printf 'Preparing and checking ReleaseSafe units, C API, GMP comparisons and CLI tests through Nix.\n'
 if nix build --no-link --keep-going --print-build-logs \
 	".#checks.$system.test" \
 	".#checks.$system.demo-wasm" \
+	".#checks.$system.demo-elm" \
+	".#checks.$system.pages" \
+	"${browser[@]}" \
 	".#checks.$system.source-files" \
 	".#checks.$system.zig-test-runner" \
 	".#checks.$system.integration" \
