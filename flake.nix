@@ -91,6 +91,8 @@
 					'';
 				};
 
+				packages.resident-probe = import ./nix/resident.nix { inherit pkgs zig; };
+				packages.profile = performance-profiling.packages.${system}.default;
 				packages.demo-app = import ./web { inherit pkgs; };
 				packages.pages = import ./web/site.nix { inherit pkgs; app = self.packages.${system}.demo-app; wasm = self.packages.${system}.demo-wasm; };
 				packages.demo-browser = pkgs.playwright-driver;
@@ -193,6 +195,7 @@
 				checks = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
 					demo-browser = import ./web/browser.nix { inherit pkgs; site = self.packages.${system}.pages; };
 				} // {
+					resident = self.packages.${system}.resident-probe;
 					pages = self.packages.${system}.pages;
 					demo-elm = import ./web/checks.nix { inherit pkgs; };
 					demo-wasm = self.packages.${system}.demo-wasm;
