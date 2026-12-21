@@ -11,6 +11,7 @@ Purpose: [INTENT.md](INTENT.md). The [legacy roadmap](docs/plan_context/legacy-r
 - [x] Adopt MIT in LICENSE and package metadata; the built package includes the matching license text and complete tests plus build and all-system evaluation pass (id: 01a1884b03e07000800fdd5724f5f8fb, commit: 65944f6, done: 2026-10-29T11:33:00-04:00, impact: 5, exposure: 5, upfront: 1, carrying: 1)
 - [x] Triage the freestanding Wasm probe and preserve its compile findings without changing supported targets (context: docs/plan_context/freestanding-wasm.md, impact: 5, exposure: 1, upfront: 2, carrying: 1, id: 01a296fa984b74c4afc284dbab076114, done: 2026-12-21T00:05:27.304242476-05:00)
 - [x] Review documentation and data formats; shorten the README and verify its native calculator example; existing JSON and BLIP contracts remain unchanged (context: docs/plan_context/documentation-formats-review.md, impact: 5, exposure: 5, upfront: 2, carrying: 1, id: 01a296fac33871a0a45842a4de3b8dd1, done: 2026-12-21T00:05:27.482487301-05:00)
+- [x] Publish the interactive README.html with signed byte arithmetic and 32 size-specific CPU comparisons against GMP. Verify the live files and browser behavior on GitHub Pages (impact: 5, exposure: 5, upfront: 5, carrying: 2, id: 01a29725aa157364af0711feedaa2585, commit: ac55140, done: 2026-12-21T01:07:29.727568074-05:00)
 
 ## Follow-up and existing backlog
 
