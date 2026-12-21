@@ -91,6 +91,7 @@
 					'';
 				};
 
+				packages.demo-wasm = import ./web/wasm.nix { inherit pkgs zig; };
 				packages.add-probe = pkgs.stdenv.mkDerivation {
 					pname = "${pname}-add-probe";
 					inherit version nativeBuildInputs;
@@ -186,6 +187,7 @@
 				};
 
 				checks = {
+					demo-wasm = self.packages.${system}.demo-wasm;
 					build = self.packages.${system}.default;
 					zig-test-runner = pkgs.runCommand "${pname}-zig-test-runner-controls" {} ''
 						ulimit -c 0
