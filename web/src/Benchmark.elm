@@ -8,7 +8,7 @@ import Svg.Attributes as S
 
 
 type alias Point =
-    { size : Int, ratio : Float, verdict : String }
+    { size : Int, blip : Float, gmp : Float, ratio : Float, verdict : String }
 
 
 type alias Series =
@@ -28,7 +28,7 @@ decode =
             (D.field "dimension" D.string)
             (D.field "note" D.string)
             (D.field "source" D.string)
-            (D.field "points" (D.list (D.map3 Point (D.field "size" D.int) (D.field "ratio" D.float) (D.field "verdict" D.string))))
+            (D.field "points" (D.list (D.map5 Point (D.field "size" D.int) (D.field "blip" D.float) (D.field "gmp" D.float) (D.field "ratio" D.float) (D.field "verdict" D.string))))
         )
 
 
@@ -55,14 +55,14 @@ link key index =
     href ("#benchmarks/" ++ key ++ "/" ++ String.fromInt index)
 
 
-ratioText : Float -> String
-ratioText r =
+fixed : Float -> String
+fixed r =
     let
         value : Int
         value =
             round (r * 100)
     in
-    String.fromInt (value // 100) ++ "." ++ String.padLeft 2 '0' (String.fromInt (modBy 100 value)) ++ "×"
+    String.fromInt (value // 100) ++ "." ++ String.padLeft 2 '0' (String.fromInt (modBy 100 value))
 
 
 
@@ -121,6 +121,23 @@ view series fragment =
         ]
 
 
+timeText : Float -> String
+timeText ns =
+    if ns >= 1000000 then
+        fixed (ns / 1000000) ++ " ms"
+
+    else if ns >= 1000 then
+        fixed (ns / 1000) ++ " µs"
+
+    else
+        fixed ns ++ " ns"
+
+
+percent : Float -> String
+percent n =
+    String.fromFloat n ++ "%"
+
+
 
 -- @big_o {"function":"Benchmark.chart","id":"chart","n":"samples","work":"coordinates","model":"O(n)"}
 
@@ -128,136 +145,142 @@ view series fragment =
 chart : Series -> Int -> Point -> Html msg
 chart s index point =
     let
-        limit : Int
-        limit =
-            if s.key == "small" then
-                4
-
-            else if s.key == "fft" then
-                10
-
-            else
-                12
-
         count : Int
         count =
             List.length s.points
 
+        sizes : List Int
+        sizes =
+            case s.key of
+                "fft" ->
+                    [ 16384, 32768, 65536, 131072, 262144 ]
+
+                "public" ->
+                    [ 8, 32, 128, 512, 2048, 8192, 16384 ]
+
+                _ ->
+                    [ 8, 16, 64, 256, 1024, 4096 ]
+
+        times : List Float
+        times =
+            List.concatMap (\p -> [ p.blip, p.gmp ]) s.points
+
+        low : Int
+        low =
+            floor (logBase 10 (Maybe.withDefault 1 (List.minimum times)))
+
+        high : Int
+        high =
+            max (low + 1) (ceiling (logBase 10 (Maybe.withDefault 1 (List.maximum times))))
+
+        start : Float
+        start =
+            toFloat (Maybe.withDefault 1 (List.minimum (List.map .size s.points)))
+
+        end : Float
+        end =
+            toFloat (Maybe.withDefault 2 (List.maximum (List.map .size s.points)))
+
         x : Int -> Float
-        x i =
-            100 * toFloat i / toFloat (count - 1)
+        x size =
+            100 * (logBase 2 (toFloat size / start) / logBase 2 (end / start))
 
         y : Float -> Float
-        y v =
-            100 * (1 - v / toFloat limit)
+        y ns =
+            100 * (toFloat high - logBase 10 ns) / toFloat (high - low)
 
-        percent : Float -> String
-        percent n =
-            String.fromFloat n ++ "%"
-
-        coord : Int -> Point -> String
-        coord i v =
-            String.fromFloat (x i) ++ "," ++ String.fromFloat (y v.ratio)
-
-        line : String
-        line =
-            String.join " " (List.indexedMap coord s.points)
+        line : (Point -> Float) -> String -> Svg.Svg msg
+        line get color =
+            let
+                coord : Point -> String
+                coord v =
+                    String.fromFloat (x v.size) ++ "," ++ String.fromFloat (y (get v))
+            in
+            Svg.polyline
+                [ S.points (String.join " " (List.map coord s.points))
+                , S.class color
+                , S.fill "none"
+                , S.strokeLinejoin "round"
+                , attribute "vector-effect" "non-scaling-stroke"
+                ]
+                []
 
         dot : Int -> Point -> Html msg
         dot i sample =
             let
-                label : String
-                label =
-                    String.fromInt sample.size
-
                 detail : String
                 detail =
-                    label ++ " bytes · " ++ ratioText sample.ratio ++ " GMP"
+                    String.fromInt sample.size ++ " bytes · blip_mp " ++ timeText sample.blip ++ " · GMP " ++ timeText sample.gmp
             in
             a
                 [ link s.key i
                 , class
-                    ("dot"
-                        ++ (if index == i then
-                                " selected"
+                    (if index == i then
+                        "dot selected"
 
-                            else
-                                ""
-                           )
+                     else
+                        "dot"
                     )
-                , style "left" (percent (x i))
-                , style "top" (percent (y sample.ratio))
+                , style "left" (percent (x sample.size))
+                , style "top" (percent (y sample.blip))
                 , attribute "aria-label" detail
                 , attribute "title" detail
                 ]
-                []
+                [ span [ class "gmp-mark", style "top" (String.fromFloat (y sample.gmp - y sample.blip) ++ "cqh") ] [] ]
 
-        tick : Int -> Point -> Html msg
-        tick i sample =
-            span
-                [ class
-                    ("tick"
-                        ++ (if i == count - 1 then
-                                " last"
-
-                            else
-                                ""
-                           )
-                    )
-                , style "left" (percent (x i))
-                ]
-                [ text (String.fromInt sample.size) ]
+        tick : Int -> Html msg
+        tick size =
+            span [ class "tick", style "left" (percent (x size)) ] [ text (String.fromInt size) ]
 
         grid : Int -> Html msg
-        grid v =
-            div [ class "gridline", style "top" (percent (y (toFloat v))) ] [ span [] [ text (String.fromInt v ++ "×") ] ]
+        grid power =
+            let
+                unit : String
+                unit =
+                    if power >= 6 then
+                        " ms"
 
-        change : String
-        change =
-            String.fromInt (round (100 * abs (1 - point.ratio)))
-                ++ (if point.ratio < 1 then
-                        "% less CPU time"
+                    else if power >= 3 then
+                        " µs"
 
                     else
-                        "% more CPU time"
-                   )
+                        " ns"
+            in
+            div [ class "gridline", style "top" (percent (y (10 ^ toFloat power))) ]
+                [ span [] [ text (String.fromInt (10 ^ modBy 3 power) ++ unit) ] ]
 
         step : Int -> String -> String -> Html msg
         step delta label title =
             a [ link s.key (modBy count (index + delta)), attribute "aria-label" title ] [ text label ]
+
+        row : String -> String -> Float -> Html msg
+        row color name ns =
+            div [] [ span [ class color ] [ text name ], Html.strong [] [ text (timeText ns) ] ]
     in
     div []
         [ div [ class "compare" ]
             [ div [ class "plot" ]
-                [ div [ class "legend" ] [ span [ class "blue" ] [ text "blip_mp" ], span [ class "gold" ] [ text "GMP" ], span [ class "lower" ] [ text "Lower is better ↓" ] ]
+                [ div [ class "legend" ] [ span [ class "blue" ] [ text "blip_mp" ], span [ class "gold" ] [ text "GMP" ], span [ class "lower" ] [ text "CPU time per call" ] ]
                 , div [ class "axes" ]
-                    (List.map grid
-                        (if limit == 10 then
-                            [ 0, 2, 4, 6, 8, 10 ]
-
-                         else
-                            List.map (\i -> i * (limit // 4)) (List.range 0 4)
-                        )
+                    (List.map grid (List.range low high)
                         ++ [ Svg.svg [ S.viewBox "0 0 100 100", S.preserveAspectRatio "none", S.class "line" ]
-                                [ Svg.defs [] [ Svg.linearGradient [ S.id "wash", S.x1 "0", S.x2 "0", S.y1 "0", S.y2 "1" ] [ Svg.stop [ S.offset "0%", S.stopColor "#3060ff", S.stopOpacity "0.23" ] [], Svg.stop [ S.offset "100%", S.stopColor "#3060ff", S.stopOpacity "0.015" ] [] ] ]
-                                , Svg.polygon [ S.points ("0,100 " ++ line ++ " 100,100"), S.fill "url(#wash)" ] []
-                                , Svg.polyline [ S.points line, S.stroke "#295cf3", S.strokeWidth "3", S.fill "none", S.strokeLinejoin "round", Html.Attributes.attribute "vector-effect" "non-scaling-stroke" ] []
-                                ]
-                           , div [ class "baseline", style "top" (percent (y 1)) ] []
-                           , div [ class "guide", style "left" (percent (x index)) ] []
+                                [ line .blip "blip-line", line .gmp "gmp-line" ]
+                           , div [ class "guide", style "left" (percent (x point.size)) ] []
                            ]
                         ++ List.indexedMap dot s.points
-                        ++ List.indexedMap tick s.points
+                        ++ List.map tick sizes
                     )
-                , p [ class "axis-name" ] [ text (s.dimension ++ " (bytes) · sampled sizes") ]
+                , p [ class "axis-name" ] [ text (s.dimension ++ " (bytes) · both axes logarithmic") ]
                 ]
             , div [ class "readout", attribute "aria-live" "polite" ]
                 [ div [ class "read-head" ] [ span [] [ text (String.fromInt point.size ++ " bytes") ], div [ class "steps" ] [ step -1 "←" "Previous size", step 1 "→" "Next size" ] ]
-                , h3 [] [ text (ratioText point.ratio) ]
-                , p [ class "change" ] [ text ("blip_mp used " ++ change ++ " than GMP.") ]
+                , div [ class "times" ] [ row "blue" "blip_mp" point.blip, row "gold" "GMP" point.gmp ]
+                , h3 [] [ text (fixed point.ratio ++ "×") ]
+                , p [ class "change" ] [ text "blip_mp / GMP · paired median" ]
                 , p [ class "note" ] [ text s.note ]
                 , a [ class "source", href s.source ] [ text "View measurements ↗" ]
                 ]
             ]
-        , div [ class "caption" ] [ text ("Median paired CPU time · GMP = 1× · 1 CPU · " ++ String.toLower point.verdict ++ " · October 2026") ]
+        , div [ class "caption" ] [ text "Lines show mean CPU time in the selected run. Ratios use paired samples across runs and can differ from the quotient of these means. Use the arrows for adjacent sizes." ]
+        , div [ class "cohort" ] [ text ("1 CPU · " ++ String.toLower point.verdict ++ " · October 2026") ]
         ]

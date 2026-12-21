@@ -40,8 +40,8 @@
 </section>
 <div id="mount"><div id="app"></div>
 <section class="panel fallback" id="benchmarks">
-<h2>blip_mp vs GMP</h2><p>Paired CPU-time ratios for a one-byte divisor on one CPU. Below 1× favors the blip_mp unsigned kernel.</p>
-<table><thead><tr><th>Dividend bytes</th><th>blip_mp / GMP</th></tr></thead><tbody>@@ROWS@@</tbody></table>
+<h2>blip_mp vs GMP</h2><p>Mean CPU nanoseconds per verified call for a one-byte divisor in the selected run. Lower is faster.</p>
+<table><thead><tr><th>Dividend bytes</th><th>blip_mp (ns)</th><th>GMP (ns)</th></tr></thead><tbody>@@ROWS@@</tbody></table>
 <p id="calculator">The chart and calculator require JavaScript. Run the native calculator with <code>nix build</code> and <code>@@EXAMPLE@@</code> to get <strong>@@ANSWER@@</strong>.</p>
 </section>
 </div>
@@ -52,10 +52,15 @@
 <p>Small values from 0 to 127 fit in one byte. For other values, a <a href="https://github.com/pmarreck/BLIP">Binary Large Integer Prefix</a> describes the payload length and byte order. The library interprets the payload as a signed two’s-complement integer.</p>
 <p>Consider 305,419,896. The prefix <code>84</code> signals four little-endian bytes, <code>78 56 34 12</code>. The calculator shows the same encoding. Try 127 + 1 to see why positive 128 needs a trailing zero sign byte.</p>
 <p>Working on bytes can save a conversion. The processor can still read a register’s worth at once. Even FFT residues keep their BLIP encoding between operations, so repeated decoding can cost more than it saves.</p>
+<h3>Why do carries still matter?</h3>
+<p>GMP stores its limbs side by side in memory. A carry can pass through a processor flag without moving the words. blip_mp can also read eight bytes at once. Both must propagate a carry across a long integer. Keeping the wire format in memory can save conversion work when data arrives or leaves.</p>
+<h3>Same BLIP storage, different algorithms</h3>
+<p>In a <a href="https://github.com/pmarreck/blip_mp/blob/yolo/docs/plan_context/performance-follow-up.md#selected-signed-division-results">separate signed division test</a>, both algorithms read and returned BLIP. With a 16,384-byte divisor, recursive Burnikel–Ziegler division used <strong>52% less CPU time</strong> than the public path when the dividend was twice as long. With a dividend just eight bytes longer than the divisor, it used <strong>26% more</strong>. The shape of the problem changed which algorithm won.</p>
 <h3>How competitive is it?</h3>
 <p>The unsigned division kernel used less CPU time on small dividends. GMP led for larger dividends and every sampled public division and FFT multiplication here. Differences in algorithms, assembly, conversions and verification mean these timings alone cannot isolate the effect of storage.</p>
+<p>The public division path uses long division for the larger sizes shown. The FFT test deliberately runs one multiplication algorithm even below its normal 99,999-byte threshold. At 16,384 bytes, the same experiment measured Toom-3 at 4.18 times GMP’s CPU time and the FFT at 6.41 times. Neither figure represents every call to the public multiplier.</p>
 <details><summary>Measurement method and limitations</summary>
-<p>The chart shows recorded native runs on Linux x86-64, Threadripper 3990X, Zig 0.16.0 ReleaseFast and GMP 6.3.0. Each point is the median of paired CPU-time ratios from the one-CPU cohort. Horizontal spacing follows sample order. Connecting lines guide the eye between measured sizes.</p>
+<p>The chart shows recorded native runs on Linux x86-64, Threadripper 3990X, Zig 0.16.0 ReleaseFast and GMP 6.3.0. Each line shows measured CPU time per call from the selected process at each size. Equal distances along each axis represent equal factors. The separate ratio is the median of paired sample ratios across processes. These measurements describe the sampled sizes and cannot establish asymptotic complexity.</p>
 <p>Unbaselined means no historical baseline was accepted. Inconclusive means variation remained high. Timings include result checks with different adapters. The browser calculator runs a bounded subset of the byte kernels. JavaScript converts decimal strings and WebAssembly handles the arithmetic and BLIP encoding.</p>
 <a href="https://github.com/pmarreck/blip_mp/blob/yolo/docs/plan_context/performance-follow-up.md">Read the experimental record ↗</a></details>
 <details><summary>Build and run locally</summary><pre>@@QUICK@@</pre><a href="https://github.com/pmarreck/blip_mp#use-as-a-library">Use the Zig library ↗</a></details>

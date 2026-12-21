@@ -15,7 +15,7 @@ suite =
             \_ -> Expect.equal ( "small", 0 ) (destination "#benchmarks/missing/-1")
         , test "A missing CPU ratio cannot become a win" <|
             \_ ->
-                case D.decodeString decode """[{"key":"small","name":"Division","dimension":"Dividend","note":"","source":"report","points":[{"size":8,"verdict":"UNBASELINED"}]}]""" of
+                case D.decodeString decode """[{"key":"small","name":"Division","dimension":"Dividend","note":"","source":"report","points":[{"size":8,"blip":25,"gmp":30,"verdict":"UNBASELINED"}]}]""" of
                     Err _ ->
                         Expect.pass
 
