@@ -29,3 +29,6 @@ zig016-union-bug-repro.o
 
 # Elm compiler cache
 elm-stuff/
+
+# Local session handoffs
+HANDOFF*
