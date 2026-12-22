@@ -17,6 +17,7 @@ const std = @import("std");
 const encoding = @import("encoding.zig");
 const fft = @import("fft.zig");
 const byte_chunks = @import("chunks.zig");
+const mul_dispatch = @import("mul_dispatch.zig");
 
 // FFT dispatch threshold (bytes per operand). Operand payload-byte count
 // at-or-above which the production multiply path uses the NTT-based
@@ -1127,7 +1128,7 @@ fn subUnsignedInPlace(target: []u8, sub: []const u8) void {
 
 /// target += add (unsigned). add.len may be ≤ target.len; carry propagates.
 /// Chunked u64 fast path.
-fn addUnsignedInPlace(target: []u8, add: []const u8) void {
+pub fn addUnsignedInPlace(target: []u8, add: []const u8) void {
 	std.debug.assert(add.len <= target.len);
 	var carry: u64 = 0;
 	var i: usize = 0;
@@ -3919,115 +3920,141 @@ pub fn mulRawBlip(
 	// At pi-blip's mul shape (e.g. 88KB t-by-small-l per iter) this saves
 	// a full payload memcpy per call — the @memcpy was the leading source
 	// of `_platform_memmove` time inside `tier3.mulMagnitudes` per profile.
-	const a_mag: []const u8 = if (a_neg) blk: {
+	const a_mag_raw: []const u8 = if (a_neg) blk: {
 		@memcpy(scratch_a[0..a_pay.len], a_pay);
 		negateInPlace(scratch_a[0..a_pay.len]);
 		break :blk scratch_a[0..a_pay.len];
 	} else a_pay;
-	const b_mag: []const u8 = if (b_neg) blk: {
+	const b_mag_raw: []const u8 = if (b_neg) blk: {
 		@memcpy(scratch_b[0..b_pay.len], b_pay);
 		negateInPlace(scratch_b[0..b_pay.len]);
 		break :blk scratch_b[0..b_pay.len];
 	} else b_pay;
 
-	const r_len = a_pay.len + b_pay.len;
-	// Algorithm selection: Goldilocks-NTT (Phase 2 new!) → CRT-FFT → single-
-	// prime FFT → Toom-3 → Karatsuba → chunked u64 schoolbook.
-	const can_gold_fft = fft_alloc != null and a_pay.len == b_pay.len and a_pay.len >= GOLD_FFT_THRESHOLD and a_pay.len + b_pay.len <= fft.GOLD_MAX_FFT_COMBINED_LEN;
-	const can_fft_crt = fft_alloc != null and a_pay.len == b_pay.len and a_pay.len >= FFT_CRT_THRESHOLD and a_pay.len + b_pay.len <= fft.MAX_FFT_CRT_COMBINED_LEN;
-	const can_fft = fft_alloc != null and a_pay.len == b_pay.len and a_pay.len >= FFT_THRESHOLD and a_pay.len + b_pay.len <= fft.MAX_FFT_COMBINED_LEN;
-	if (can_gold_fft) {
-		const need_digit_len = (a_pay.len + b_pay.len + 1) / 2;
-		var N_gold: usize = 1;
-		while (N_gold < need_digit_len) N_gold <<= 1;
-		try gold_fft_scratch.ensureCapacity(fft_alloc.?, N_gold);
-		@memset(scratch_r[0..r_len], 0);
-		if (goldUseTruncated(a_pay.len, N_gold)) {
-			_ = fft.goldMulMagnitudesTruncatedFused(
-				a_mag, b_mag, scratch_r[0..r_len],
-				gold_fft_scratch.pa, gold_fft_scratch.pb,
-				gold_fft_scratch.tw_fwd, gold_fft_scratch.tw_inv,
-			);
-		} else _ = fft.goldMulMagnitudesWithLayout(
-			.fused,
-			a_mag,
-			b_mag,
-			scratch_r[0..r_len],
-			gold_fft_scratch.pa,
-			gold_fft_scratch.pb,
-			gold_fft_scratch.tw_fwd,
-			gold_fft_scratch.tw_inv,
-			&.{},
-		);
-	} else if (can_fft_crt) {
-		_ = try fft.mulMagnitudesCRT(fft_alloc.?, a_mag, b_mag, scratch_r[0..r_len]);
-	} else if (can_fft) {
-		// E.1 + E.2 — use cached caller-supplied scratch. First call per
-		// thread allocs the 5 buffers under fft_alloc; every subsequent
-		// call with N <= cached_N reuses them. Saves 4-8 K ns/mul at N=8192.
-		const need_len_fft = a_pay.len + b_pay.len;
-		var N_fft: usize = 1;
-		while (N_fft < need_len_fft) N_fft <<= 1;
-		try fft_scratch.ensureCapacity(fft_alloc.?, N_fft);
-		_ = fft.mulMagnitudesWithScratch(
-			a_mag,
-			b_mag,
-			scratch_r[0..r_len],
-			fft_scratch.pa,
-			fft_scratch.pb,
-			fft_scratch.tw_fwd,
-			fft_scratch.tw_inv,
-			fft_scratch.stockham,
-		);
-	} else if (blockedEligible(a_pay.len, b_pay.len) and scratch_k.len >= blockedScratchNeed(@min(a_pay.len, b_pay.len))) {
-		mulBlocked(a_mag, b_mag, scratch_r[0..r_len], scratch_k);
-	} else if (a_pay.len == b_pay.len and a_pay.len >= TOOM3_THRESHOLD and scratch_k.len >= toom3ScratchNeed(a_pay.len)) {
-		@memset(scratch_r[0..r_len], 0);
-		mulToom3(a_mag, b_mag, scratch_r[0..r_len], scratch_k);
-	} else if (a_pay.len == b_pay.len and a_pay.len >= KARATSUBA_THRESHOLD and scratch_k.len >= karatsubaScratchNeed(a_pay.len)) {
-		@memset(scratch_r[0..r_len], 0);
-		mulKaratsuba(a_mag, b_mag, scratch_r[0..r_len], scratch_k);
-	} else {
-		// Same-pointer detect: when caller invoked Mp.mul(&x, &x) we land
-		// here with a_blip and b_blip pointing at the same underlying bytes,
-		// AND (after the snap-or-pass dance above) a_mag and b_mag pointing
-		// at the same magnitude buffer too. Dispatch to the specialized
-		// squaring path (GMP `mpn_sqr_basecase` analogue) — does ~n²/2
-		// word multiplications instead of n². Applies to the schoolbook
-		// tier only; Karatsuba/Toom-3 above don't yet have squaring
-		// variants. (RSA 2048 lands in schoolbook on aarch64.)
-		if (a_blip.ptr == b_blip.ptr and a_blip.len == b_blip.len) {
-			squareMagnitudes(a_mag, scratch_r[0..r_len]);
-		} else {
-			mulMagnitudes(a_mag, b_mag, scratch_r[0..r_len]);
-		}
-	}
-
-	// Check for zero result (canonical encoding is single 0x00 byte).
-	var all_zero = true;
-	for (scratch_r[0..r_len]) |byte| {
-		if (byte != 0) {
-			all_zero = false;
-			break;
-		}
-	}
-	if (all_zero) {
+	// Strip positive sign-padding (0x00) and post-negation zero bytes so equal-
+	// magnitude operands stay equal-length and 8-byte aligned across all tiers.
+	const a_mag = a_mag_raw[0..trimLen(a_mag_raw)];
+	const b_mag = b_mag_raw[0..trimLen(b_mag_raw)];
+	if (a_mag.len == 0 or b_mag.len == 0) {
 		out[0] = 0x00;
 		return 1;
 	}
 
+	const r_len = a_mag.len + b_mag.len;
+	const strategy = mul_dispatch.selectStrategy(a_mag.len, b_mag.len, fft_alloc != null);
+	switch (strategy) {
+		.fft_gold => {
+			const need_digit_len = (a_mag.len + b_mag.len + 1) / 2;
+			var N_gold: usize = 1;
+			while (N_gold < need_digit_len) N_gold <<= 1;
+			try gold_fft_scratch.ensureCapacity(fft_alloc.?, N_gold);
+			@memset(scratch_r[0..r_len], 0);
+			if (a_mag.len == b_mag.len and goldUseTruncated(a_mag.len, N_gold)) {
+				_ = fft.goldMulMagnitudesTruncatedFused(
+					a_mag, b_mag, scratch_r[0..r_len],
+					gold_fft_scratch.pa, gold_fft_scratch.pb,
+					gold_fft_scratch.tw_fwd, gold_fft_scratch.tw_inv,
+				);
+			} else _ = fft.goldMulMagnitudesWithLayout(
+				.fused,
+				a_mag,
+				b_mag,
+				scratch_r[0..r_len],
+				gold_fft_scratch.pa,
+				gold_fft_scratch.pb,
+				gold_fft_scratch.tw_fwd,
+				gold_fft_scratch.tw_inv,
+				&.{},
+			);
+		},
+		.fft_crt => {
+			_ = try fft.mulMagnitudesCRT(fft_alloc.?, a_mag, b_mag, scratch_r[0..r_len]);
+		},
+		.fft_single => {
+			const need_len_fft = a_mag.len + b_mag.len;
+			var N_fft: usize = 1;
+			while (N_fft < need_len_fft) N_fft <<= 1;
+			try fft_scratch.ensureCapacity(fft_alloc.?, N_fft);
+			_ = fft.mulMagnitudesWithScratch(
+				a_mag,
+				b_mag,
+				scratch_r[0..r_len],
+				fft_scratch.pa,
+				fft_scratch.pb,
+				fft_scratch.tw_fwd,
+				fft_scratch.tw_inv,
+				fft_scratch.stockham,
+			);
+		},
+		.blocked_toom3 => {
+			if (scratch_k.len >= blockedScratchNeed(@min(a_mag.len, b_mag.len))) {
+				mulBlocked(a_mag, b_mag, scratch_r[0..r_len], scratch_k);
+			} else {
+				mulMagnitudes(a_mag, b_mag, scratch_r[0..r_len]);
+			}
+		},
+		.blocked_karatsuba => {
+			if (scratch_k.len >= mul_dispatch.blockedKaratsubaScratchNeed(@min(a_mag.len, b_mag.len))) {
+				mul_dispatch.mulBlockedKaratsuba(a_mag, b_mag, scratch_r[0..r_len], scratch_k);
+			} else {
+				mulMagnitudes(a_mag, b_mag, scratch_r[0..r_len]);
+			}
+		},
+		.toom3 => {
+			if (scratch_k.len >= toom3ScratchNeed(a_mag.len)) {
+				@memset(scratch_r[0..r_len], 0);
+				mulToom3(a_mag, b_mag, scratch_r[0..r_len], scratch_k);
+			} else {
+				mulMagnitudes(a_mag, b_mag, scratch_r[0..r_len]);
+			}
+		},
+		.karatsuba => {
+			if (scratch_k.len >= karatsubaScratchNeed(a_mag.len)) {
+				@memset(scratch_r[0..r_len], 0);
+				mulKaratsuba(a_mag, b_mag, scratch_r[0..r_len], scratch_k);
+			} else {
+				mulMagnitudes(a_mag, b_mag, scratch_r[0..r_len]);
+			}
+		},
+		.padded_toom3 => {
+			if (scratch_k.len >= mul_dispatch.paddedScratchNeed(@max(a_mag.len, b_mag.len), true)) {
+				mul_dispatch.mulPaddedSubquadratic(true, a_mag, b_mag, scratch_r[0..r_len], scratch_k);
+			} else {
+				mulMagnitudes(a_mag, b_mag, scratch_r[0..r_len]);
+			}
+		},
+		.padded_karatsuba => {
+			if (scratch_k.len >= mul_dispatch.paddedScratchNeed(@max(a_mag.len, b_mag.len), false)) {
+				mul_dispatch.mulPaddedSubquadratic(false, a_mag, b_mag, scratch_r[0..r_len], scratch_k);
+			} else {
+				mulMagnitudes(a_mag, b_mag, scratch_r[0..r_len]);
+			}
+		},
+		.schoolbook => {
+			if (a_blip.ptr == b_blip.ptr and a_blip.len == b_blip.len) {
+				squareMagnitudes(a_mag, scratch_r[0..r_len]);
+			} else {
+				mulMagnitudes(a_mag, b_mag, scratch_r[0..r_len]);
+			}
+		},
+	}
+
+	// Both trimmed magnitudes are non-zero, so at most the top byte can be zero.
+	var mag_len = r_len;
+	while (mag_len > 1 and scratch_r[mag_len - 1] == 0) mag_len -= 1;
+
 	const result_neg = a_neg != b_neg;
-	var actual_len = r_len;
+	var actual_len = mag_len;
 	if (result_neg) {
-		negateInPlace(scratch_r[0..r_len]);
-		if ((scratch_r[r_len - 1] & 0x80) == 0) {
-			scratch_r[r_len] = 0xFF;
-			actual_len = r_len + 1;
+		negateInPlace(scratch_r[0..mag_len]);
+		if ((scratch_r[mag_len - 1] & 0x80) == 0) {
+			scratch_r[mag_len] = 0xFF;
+			actual_len = mag_len + 1;
 		}
 	} else {
-		if ((scratch_r[r_len - 1] & 0x80) != 0) {
-			scratch_r[r_len] = 0x00;
-			actual_len = r_len + 1;
+		if ((scratch_r[mag_len - 1] & 0x80) != 0) {
+			scratch_r[mag_len] = 0x00;
+			actual_len = mag_len + 1;
 		}
 	}
 
