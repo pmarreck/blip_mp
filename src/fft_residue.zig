@@ -3,6 +3,57 @@
 const std = @import("std");
 pub const Small = FieldCodec(u32);
 pub const Gold = FieldCodec(u64);
+/// Shifted Goldilocks representatives r+p in [p, 2p). Every value is > 2^63-1
+/// and < 2^71-1, so every canonical signed BLIP encoding has header 0x89 plus
+/// 9 payload bytes (10 bytes total, matching Gold.slot_bytes) with zero branches.
+pub const ShiftedGold = struct {
+	pub const modulus: u64 = 0xFFFFFFFF00000001;
+	const epsilon: u64 = 0xFFFFFFFF;
+	pub const slot_bytes: usize = 10;
+
+	pub fn encoded(bytes: []const u8, index: usize) []const u8 {
+		return bytes[index * 10 ..][0..10];
+	}
+
+	pub fn isValid(bytes: []const u8) bool {
+		if (bytes.len != 10 or bytes[0] != 0x89) return false;
+		const hi = bytes[9];
+		if (hi > 1) return false;
+		const lo = std.mem.readInt(u64, bytes[1..9], .little);
+		const val: u128 = (@as(u128, hi) << 64) | lo;
+		return val >= modulus and val < 2 * @as(u128, modulus);
+	}
+
+	/// Decode r from canonical BLIP encoding of (r + p):
+	/// since p = 2^64 - epsilon, (r + p) mod 2^64 = r - epsilon (mod 2^64),
+	/// so adding epsilon mod 2^64 recovers r exactly for all r in [0, p).
+	pub inline fn read(bytes: []const u8, index: usize) u64 {
+		const slot = bytes[index * 10 ..][0..10];
+		std.debug.assert(isValid(slot));
+		return std.mem.readInt(u64, slot[1..9], .little) +% epsilon;
+	}
+
+	/// Encode r in [0, p) as canonical signed BLIP for (r + p).
+	pub inline fn write(bytes: []u8, index: usize, value: u64) void {
+		std.debug.assert(value < modulus);
+		const slot = bytes[index * 10 ..][0..10];
+		const sum: u128 = @as(u128, value) + @as(u128, modulus);
+		slot[0] = 0x89;
+		std.mem.writeInt(u64, slot[1..9], @truncate(sum), .little);
+		slot[9] = @truncate(sum >> 64);
+	}
+
+	/// Initialize every slot to field zero (stored as canonical BLIP of p).
+	pub fn clear(bytes: []u8) void {
+		std.debug.assert(bytes.len % 10 == 0);
+		var off: usize = 0;
+		while (off < bytes.len) : (off += 10) {
+			bytes[off] = 0x89;
+			std.mem.writeInt(u64, bytes[off + 1 ..][0..8], modulus, .little);
+			bytes[off + 9] = 0;
+		}
+	}
+};
 /// Experimental centered representatives in [-p/2, p/2], encoded as signed BLIP.
 pub const CenteredGold = CenteredCodec(false);
 pub const CenteredGoldFast = CenteredCodec(true);
@@ -282,4 +333,42 @@ test "shifted scope validation classifies headers widths and range boundaries" {
 	var width_results: [7]bool = undefined;
 	for (0..7) |len| width_results[len] = Codec.isValid(bytes[0..len]);
 	try std.testing.expectEqualSlices(bool, &.{ false, false, false, false, false, true, false }, &width_results);
+}
+
+test "ShiftedGold matches canonical BLIP for r+p across all boundaries and random residues" {
+	const Mp = @import("bignum.zig").Mp;
+	var expected = Mp.init(std.testing.allocator);
+	defer expected.deinit();
+	var p_mp = Mp.init(std.testing.allocator);
+	defer p_mp.deinit();
+	var zero = Mp.init(std.testing.allocator);
+	defer zero.deinit();
+	try zero.setI64(0);
+	try p_mp.addU64(&zero, ShiftedGold.modulus);
+
+	var storage: [3 * ShiftedGold.slot_bytes + 1]u8 = @splat(0xa5);
+	const bytes = storage[1..];
+	const boundaries = [_]u64{
+		0, 1, 127, 128, 255, 65535,
+		0xFFFF_FFFE, 0xFFFF_FFFF, 0x1_0000_0000,
+		(@as(u64, 1) << 63) - 1, @as(u64, 1) << 63,
+		ShiftedGold.modulus - 2, ShiftedGold.modulus - 1,
+	};
+	var rng = std.Random.DefaultPrng.init(0x541F_601D);
+	for (0..2000) |i| {
+		const r = if (i < boundaries.len) boundaries[i] else rng.random().uintLessThan(u64, ShiftedGold.modulus);
+		try expected.addU64(&p_mp, r);
+		ShiftedGold.write(bytes, 1, r);
+		try std.testing.expectEqualSlices(u8, expected.bytes(), ShiftedGold.encoded(bytes, 1));
+		try std.testing.expect(ShiftedGold.isValid(ShiftedGold.encoded(bytes, 1)));
+		try std.testing.expectEqual(r, ShiftedGold.read(bytes, 1));
+		try std.testing.expectEqual(@as(u8, 0xa5), storage[0]);
+		try std.testing.expectEqual(@as(u8, 0xa5), bytes[ShiftedGold.slot_bytes - 1]);
+		try std.testing.expectEqual(@as(u8, 0xa5), bytes[2 * ShiftedGold.slot_bytes]);
+	}
+	ShiftedGold.clear(bytes);
+	for (0..3) |i| {
+		try std.testing.expectEqual(@as(u64, 0), ShiftedGold.read(bytes, i));
+		try std.testing.expectEqualSlices(u8, p_mp.bytes(), ShiftedGold.encoded(bytes, i));
+	}
 }

@@ -17,6 +17,7 @@ const std = @import("std");
 const encoding = @import("encoding.zig");
 const fft = @import("fft.zig");
 const byte_chunks = @import("chunks.zig");
+const mul_basecase = @import("mul_basecase.zig");
 const mul_dispatch = @import("mul_dispatch.zig");
 const div_fast = @import("div_fast.zig");
 
@@ -62,6 +63,7 @@ const FftScratch = TransformScratch(fft.residue.slot_bytes, true);
 fn TransformScratch(comptime slot_bytes: usize, comptime needs_stockham: bool) type {
 	return struct {
 		cached_N: usize = 0,
+		tw_ready_N: usize = 0,
 		pa: []u8 = &.{},
 		pb: []u8 = &.{},
 		tw_fwd: []u8 = &.{},
@@ -793,36 +795,7 @@ pub fn mulMagnitudesByte(a: []const u8, b: []const u8, r: []u8) void {
 /// inner-loop iteration handles 64 bits of operands in a single u128 multiply
 /// (a few cycles on aarch64) plus carry propagation.
 pub fn mulMagnitudesU64(a: []const u8, b: []const u8, r: []u8) void {
-	std.debug.assert(a.len % 8 == 0 and b.len % 8 == 0);
-	std.debug.assert(r.len >= a.len + b.len);
-	const a_n = a.len / 8;
-	const b_n = b.len / 8;
-	@memset(r[0 .. a.len + b.len], 0);
-
-	var i: usize = 0;
-	while (i < a_n) : (i += 1) {
-		const ai = std.mem.readInt(u64, a[i * 8 ..][0..8], .little);
-		if (ai == 0) continue;
-
-		var carry: u64 = 0;
-		var j: usize = 0;
-		while (j < b_n) : (j += 1) {
-			const bj = std.mem.readInt(u64, b[j * 8 ..][0..8], .little);
-			const r_chunk = std.mem.readInt(u64, r[(i + j) * 8 ..][0..8], .little);
-			const prod: u128 = @as(u128, ai) * @as(u128, bj) + r_chunk + carry;
-			std.mem.writeInt(u64, r[(i + j) * 8 ..][0..8], @truncate(prod), .little);
-			carry = @intCast(prod >> 64);
-		}
-		// Propagate the final carry into higher r positions.
-		var pos = i + b_n;
-		while (carry != 0 and pos < (a.len + b.len) / 8) {
-			const r_chunk = std.mem.readInt(u64, r[pos * 8 ..][0..8], .little);
-			const sum: u128 = @as(u128, r_chunk) + @as(u128, carry);
-			std.mem.writeInt(u64, r[pos * 8 ..][0..8], @truncate(sum), .little);
-			carry = @intCast(sum >> 64);
-			pos += 1;
-		}
-	}
+	mul_basecase.mulMagnitudesU64Fast(a, b, r);
 }
 
 /// Read 8 bytes from `buf` starting at byte_off. Past-end bytes read as 0.
@@ -854,39 +827,7 @@ inline fn writeChunkTruncated(buf: []u8, byte_off: usize, val: u64) void {
 /// but applies uniformly to non-multiple-of-8 sizes (common in Toom-3
 /// recursive sub-mults).
 pub fn mulMagnitudesU64Unaligned(a: []const u8, b: []const u8, r: []u8) void {
-	std.debug.assert(r.len >= a.len + b.len);
-	@memset(r[0 .. a.len + b.len], 0);
-	if (a.len == 0 or b.len == 0) return;
-
-	const a_chunks = (a.len + 7) / 8;
-	const b_chunks = (b.len + 7) / 8;
-
-	var i: usize = 0;
-	while (i < a_chunks) : (i += 1) {
-		const ai = readChunkOrZero(a, i * 8);
-		if (ai == 0) continue;
-		var carry: u64 = 0;
-		var j: usize = 0;
-		while (j < b_chunks) : (j += 1) {
-			const bj = readChunkOrZero(b, j * 8);
-			const r_off = (i + j) * 8;
-			const r_chunk = readChunkOrZero(r, r_off);
-			const prod: u128 = @as(u128, ai) * @as(u128, bj) + r_chunk + carry;
-			writeChunkTruncated(r, r_off, @truncate(prod));
-			carry = @intCast(prod >> 64);
-		}
-		// Propagate the final carry into higher r positions (chunked).
-		var pos = i + b_chunks;
-		while (carry != 0) {
-			const r_off = pos * 8;
-			if (r_off >= r.len) break; // by math, carry should be 0 here
-			const r_chunk = readChunkOrZero(r, r_off);
-			const sum: u128 = @as(u128, r_chunk) + @as(u128, carry);
-			writeChunkTruncated(r, r_off, @truncate(sum));
-			carry = @intCast(sum >> 64);
-			pos += 1;
-		}
-	}
+	mul_basecase.mulMagnitudesUnalignedFast(a, b, r);
 }
 
 /// Dispatch wrapper: prefer chunked u64 for any size > 0. Aligned sizes use
@@ -1046,118 +987,15 @@ pub const KARATSUBA_THRESHOLD: usize = 384;
 /// recursive multiplication at exactly t bytes (staying on the chunked-u64
 /// fast path that requires 8-byte alignment).
 fn addUnsignedFixedLen(a: []const u8, b: []const u8, out: []u8) u8 {
-	std.debug.assert(out.len >= a.len and out.len >= b.len);
-	const longer = if (a.len >= b.len) a else b;
-	const shorter = if (a.len >= b.len) b else a;
-	var carry: u64 = 0;
-	var i: usize = 0;
-	// Chunked u64 path for the both-have-real-bytes prefix. Karatsuba's
-	// caller passes operands of equal length t = ⌈n/2⌉ bytes, where t is
-	// usually a multiple of 8 (the carry-bit trick keeps recursive calls
-	// 8-byte-aligned). So this fast path covers ~all of the input.
-	const both_aligned = shorter.len - (shorter.len % 8);
-	while (i < both_aligned) : (i += 8) {
-		const av = std.mem.readInt(u64, longer[i..][0..8], .little);
-		const bv = std.mem.readInt(u64, shorter[i..][0..8], .little);
-		const s1 = @addWithOverflow(av, bv);
-		const s2 = @addWithOverflow(s1[0], carry);
-		std.mem.writeInt(u64, out[i..][0..8], s2[0], .little);
-		carry = @as(u64, s1[1]) + @as(u64, s2[1]);
-	}
-	// Per-byte tail of shorter (< 8 bytes).
-	while (i < shorter.len) : (i += 1) {
-		const sum: u16 = @as(u16, longer[i]) + @as(u16, shorter[i]) + @as(u16, @intCast(carry));
-		out[i] = @truncate(sum);
-		carry = sum >> 8;
-	}
-	// Chunked propagation through longer-only region, then per-byte tail.
-	const longer_aligned = longer.len - ((longer.len - i) % 8);
-	while (i + 8 <= longer_aligned) : (i += 8) {
-		const av = std.mem.readInt(u64, longer[i..][0..8], .little);
-		const s = @addWithOverflow(av, carry);
-		std.mem.writeInt(u64, out[i..][0..8], s[0], .little);
-		carry = s[1];
-	}
-	while (i < longer.len) : (i += 1) {
-		const sum: u16 = @as(u16, longer[i]) + @as(u16, @intCast(carry));
-		out[i] = @truncate(sum);
-		carry = sum >> 8;
-	}
-	// Zero any bytes in out past `longer.len`.
-	while (i < out.len) : (i += 1) {
-		out[i] = 0;
-	}
-	return @intCast(carry);
+	return mul_basecase.addUnsignedFixedLenFast(a, b, out);
 }
 
-/// target -= sub (unsigned). Caller guarantees target >= sub.
-/// sub.len may be < target.len; missing high bytes treated as 0.
-/// Chunked u64 fast path for the aligned-prefix region.
 fn subUnsignedInPlace(target: []u8, sub: []const u8) void {
-	std.debug.assert(sub.len <= target.len);
-	var borrow: u64 = 0;
-	var i: usize = 0;
-	// Chunked u64: subtract sub from target in 8-byte words.
-	const chunk_end = sub.len - (sub.len % 8);
-	while (i < chunk_end) : (i += 8) {
-		const tv = std.mem.readInt(u64, target[i..][0..8], .little);
-		const sv = std.mem.readInt(u64, sub[i..][0..8], .little);
-		const d1 = @subWithOverflow(tv, sv);
-		const d2 = @subWithOverflow(d1[0], borrow);
-		std.mem.writeInt(u64, target[i..][0..8], d2[0], .little);
-		borrow = @as(u64, d1[1]) + @as(u64, d2[1]);
-	}
-	// Per-byte tail of sub.
-	while (i < sub.len) : (i += 1) {
-		const diff: i32 = @as(i32, target[i]) - @as(i32, sub[i]) - @as(i32, @intCast(borrow));
-		target[i] = @truncate(@as(u32, @bitCast(diff)) & 0xFF);
-		borrow = if (diff < 0) 1 else 0;
-	}
-	// Propagate borrow into high bytes (chunked when possible).
-	while (i + 8 <= target.len and borrow != 0) : (i += 8) {
-		const tv = std.mem.readInt(u64, target[i..][0..8], .little);
-		const d = @subWithOverflow(tv, borrow);
-		std.mem.writeInt(u64, target[i..][0..8], d[0], .little);
-		borrow = d[1];
-	}
-	while (i < target.len and borrow != 0) : (i += 1) {
-		const diff: i32 = @as(i32, target[i]) - @as(i32, @intCast(borrow));
-		target[i] = @truncate(@as(u32, @bitCast(diff)) & 0xFF);
-		borrow = if (diff < 0) 1 else 0;
-	}
+	mul_basecase.subUnsignedInPlaceFast(target, sub);
 }
 
-/// target += add (unsigned). add.len may be ≤ target.len; carry propagates.
-/// Chunked u64 fast path.
 pub fn addUnsignedInPlace(target: []u8, add: []const u8) void {
-	std.debug.assert(add.len <= target.len);
-	var carry: u64 = 0;
-	var i: usize = 0;
-	const chunk_end = add.len - (add.len % 8);
-	while (i < chunk_end) : (i += 8) {
-		const tv = std.mem.readInt(u64, target[i..][0..8], .little);
-		const av = std.mem.readInt(u64, add[i..][0..8], .little);
-		const s1 = @addWithOverflow(tv, av);
-		const s2 = @addWithOverflow(s1[0], carry);
-		std.mem.writeInt(u64, target[i..][0..8], s2[0], .little);
-		carry = @as(u64, s1[1]) + @as(u64, s2[1]);
-	}
-	while (i < add.len) : (i += 1) {
-		const sum: u16 = @as(u16, target[i]) + @as(u16, add[i]) + @as(u16, @intCast(carry));
-		target[i] = @truncate(sum);
-		carry = sum >> 8;
-	}
-	while (i + 8 <= target.len and carry != 0) : (i += 8) {
-		const tv = std.mem.readInt(u64, target[i..][0..8], .little);
-		const s = @addWithOverflow(tv, carry);
-		std.mem.writeInt(u64, target[i..][0..8], s[0], .little);
-		carry = s[1];
-	}
-	while (i < target.len and carry != 0) : (i += 1) {
-		const sum: u16 = @as(u16, target[i]) + @as(u16, @intCast(carry));
-		target[i] = @truncate(sum);
-		carry = sum >> 8;
-	}
+	mul_basecase.addUnsignedInPlaceFast(target, add);
 }
 
 /// Karatsuba multiplication with the **carry-bit trick** to preserve 8-byte
@@ -1205,7 +1043,7 @@ pub fn mulKaratsuba(a: []const u8, b: []const u8, r: []u8, scratch: []u8) void {
 	// Plus carry-bit corrections.
 	const z1_full_len = 2 * t + 1;
 	const z1_full = scratch[2 * t .. 2 * t + z1_full_len];
-	@memset(z1_full, 0);
+	z1_full[2 * t] = 0;
 	const next_scratch = scratch[2 * t + z1_full_len ..];
 	mulKaratsuba(sa_lo, sb_lo, z1_full[0 .. 2 * t], next_scratch);
 
@@ -3385,7 +3223,8 @@ pub fn cmpUnsignedLE(a: []const u8, a_len: usize, b: []const u8, b_len: usize) i
 	return 0;
 }
 
-/// Add two unsigned LE byte arrays. out has capacity ≥ max(a,b)+1. Chunked u64.
+/// Add two unsigned LE byte arrays. out has capacity ≥ max(a,b)+1.
+/// Uses widened u256/u128 carry chains without @addWithOverflow stack spills.
 pub fn addUnsignedLE(a: []const u8, a_len: usize, b: []const u8, b_len: usize, out: []u8) usize {
 	const longer_len = @max(a_len, b_len);
 	std.debug.assert(out.len > longer_len);
@@ -3394,29 +3233,32 @@ pub fn addUnsignedLE(a: []const u8, a_len: usize, b: []const u8, b_len: usize, o
 	const shorter_len = @min(a_len, b_len);
 	var carry: u64 = 0;
 	var i: usize = 0;
-	// Chunked u64 path for the both-have-real-bytes prefix.
-	const both_aligned = shorter_len - (shorter_len % 8);
-	while (i < both_aligned) : (i += 8) {
+	const end32 = shorter_len & ~@as(usize, 31);
+	while (i < end32) : (i += 32) {
+		const av: u256 = std.mem.readInt(u256, longer[i..][0..32], .little);
+		const bv: u256 = std.mem.readInt(u256, shorter[i..][0..32], .little);
+		const s: u257 = @as(u257, av) + @as(u257, bv) + @as(u257, carry);
+		std.mem.writeInt(u256, out[i..][0..32], @truncate(s), .little);
+		carry = @intCast(s >> 256);
+	}
+	const end8 = shorter_len & ~@as(usize, 7);
+	while (i < end8) : (i += 8) {
 		const av = std.mem.readInt(u64, longer[i..][0..8], .little);
 		const bv = std.mem.readInt(u64, shorter[i..][0..8], .little);
-		const s1 = @addWithOverflow(av, bv);
-		const s2 = @addWithOverflow(s1[0], carry);
-		std.mem.writeInt(u64, out[i..][0..8], s2[0], .little);
-		carry = @as(u64, s1[1]) + @as(u64, s2[1]);
+		const s: u128 = @as(u128, av) + @as(u128, bv) + @as(u128, carry);
+		std.mem.writeInt(u64, out[i..][0..8], @truncate(s), .little);
+		carry = @truncate(s >> 64);
 	}
-	// Per-byte tail of shorter.
 	while (i < shorter_len) : (i += 1) {
 		const sum: u16 = @as(u16, longer[i]) + @as(u16, shorter[i]) + @as(u16, @intCast(carry));
 		out[i] = @truncate(sum);
 		carry = sum >> 8;
 	}
-	// Chunked propagation through longer-only region.
-	const longer_aligned = longer_len - ((longer_len - i) % 8);
-	while (i + 8 <= longer_aligned) : (i += 8) {
+	while (i + 8 <= longer_len) : (i += 8) {
 		const av = std.mem.readInt(u64, longer[i..][0..8], .little);
-		const s = @addWithOverflow(av, carry);
-		std.mem.writeInt(u64, out[i..][0..8], s[0], .little);
-		carry = s[1];
+		const s: u128 = @as(u128, av) + @as(u128, carry);
+		std.mem.writeInt(u64, out[i..][0..8], @truncate(s), .little);
+		carry = @truncate(s >> 64);
 	}
 	while (i < longer_len) : (i += 1) {
 		const sum: u16 = @as(u16, longer[i]) + @as(u16, @intCast(carry));
@@ -3432,32 +3274,41 @@ pub fn addUnsignedLE(a: []const u8, a_len: usize, b: []const u8, b_len: usize, o
 	return n;
 }
 
-/// Subtract: out = a - b (unsigned). Caller guarantees a >= b. Chunked u64.
+/// Subtract: out = a - b (unsigned). Caller guarantees a >= b.
+/// Uses widened u256/u128 borrow chains without @subWithOverflow stack spills.
 pub fn subUnsignedLE(a: []const u8, a_len: usize, b: []const u8, b_len: usize, out: []u8) usize {
 	std.debug.assert(out.len >= a_len);
 	std.debug.assert(b_len <= a_len);
 	var borrow: u64 = 0;
 	var i: usize = 0;
-	const b_aligned = b_len - (b_len % 8);
-	while (i < b_aligned) : (i += 8) {
+	const end32 = b_len & ~@as(usize, 31);
+	while (i < end32) : (i += 32) {
+		const av: u256 = std.mem.readInt(u256, a[i..][0..32], .little);
+		const bv: u256 = std.mem.readInt(u256, b[i..][0..32], .little);
+		const sub_total: u257 = @as(u257, bv) + @as(u257, borrow);
+		const diff: u257 = (@as(u257, 1) << 256) + @as(u257, av) - sub_total;
+		std.mem.writeInt(u256, out[i..][0..32], @truncate(diff), .little);
+		borrow = 1 - @as(u64, @intCast(diff >> 256));
+	}
+	const end8 = b_len & ~@as(usize, 7);
+	while (i < end8) : (i += 8) {
 		const av = std.mem.readInt(u64, a[i..][0..8], .little);
 		const bv = std.mem.readInt(u64, b[i..][0..8], .little);
-		const d1 = @subWithOverflow(av, bv);
-		const d2 = @subWithOverflow(d1[0], borrow);
-		std.mem.writeInt(u64, out[i..][0..8], d2[0], .little);
-		borrow = @as(u64, d1[1]) + @as(u64, d2[1]);
+		const sub_total: u128 = @as(u128, bv) + @as(u128, borrow);
+		const diff: u128 = (@as(u128, 1) << 64) + @as(u128, av) - sub_total;
+		std.mem.writeInt(u64, out[i..][0..8], @truncate(diff), .little);
+		borrow = 1 - @as(u64, @truncate(diff >> 64));
 	}
 	while (i < b_len) : (i += 1) {
 		const diff: i32 = @as(i32, a[i]) - @as(i32, b[i]) - @as(i32, @intCast(borrow));
 		out[i] = @truncate(@as(u32, @bitCast(diff)) & 0xFF);
 		borrow = if (diff < 0) 1 else 0;
 	}
-	const a_aligned = a_len - ((a_len - i) % 8);
-	while (i + 8 <= a_aligned) : (i += 8) {
+	while (i + 8 <= a_len) : (i += 8) {
 		const av = std.mem.readInt(u64, a[i..][0..8], .little);
-		const d = @subWithOverflow(av, borrow);
-		std.mem.writeInt(u64, out[i..][0..8], d[0], .little);
-		borrow = d[1];
+		const next_b: u64 = @intFromBool(av < borrow);
+		std.mem.writeInt(u64, out[i..][0..8], av -% borrow, .little);
+		borrow = next_b;
 	}
 	while (i < a_len) : (i += 1) {
 		const diff: i32 = @as(i32, a[i]) - @as(i32, @intCast(borrow));
@@ -3892,28 +3743,51 @@ pub fn mulRawBlip(
 	const strategy = mul_dispatch.selectStrategy(a_mag.len, b_mag.len, fft_alloc != null);
 	switch (strategy) {
 		.fft_gold => {
-			const need_digit_len = (a_mag.len + b_mag.len + 1) / 2;
-			var N_gold: usize = 1;
-			while (N_gold < need_digit_len) N_gold <<= 1;
-			try gold_fft_scratch.ensureCapacity(fft_alloc.?, N_gold);
-			@memset(scratch_r[0..r_len], 0);
-			if (a_mag.len == b_mag.len and goldUseTruncated(a_mag.len, N_gold)) {
-				_ = fft.goldMulMagnitudesTruncatedFused(
-					a_mag, b_mag, scratch_r[0..r_len],
-					gold_fft_scratch.pa, gold_fft_scratch.pb,
-					gold_fft_scratch.tw_fwd, gold_fft_scratch.tw_inv,
+			const shorter_len = @min(a_mag.len, b_mag.len);
+			if (shorter_len <= fft.GOLD_24BIT_MAX_SHORTER_BYTES) {
+				const coeffs = (a_mag.len + 2) / 3 + (b_mag.len + 2) / 3 - 1;
+				var N_gold: usize = 1;
+				while (N_gold < coeffs) N_gold <<= 1;
+				try gold_fft_scratch.ensureCapacity(fft_alloc.?, N_gold);
+				const tw_ready = gold_fft_scratch.tw_ready_N == N_gold;
+				const squaring = a_blip.ptr == b_blip.ptr and a_blip.len == b_blip.len;
+				_ = fft.goldMulMagnitudesShifted24(
+					a_mag,
+					b_mag,
+					scratch_r[0..r_len],
+					gold_fft_scratch.pa,
+					gold_fft_scratch.pb,
+					gold_fft_scratch.tw_fwd,
+					gold_fft_scratch.tw_inv,
+					tw_ready,
+					squaring,
 				);
-			} else _ = fft.goldMulMagnitudesWithLayout(
-				.fused,
-				a_mag,
-				b_mag,
-				scratch_r[0..r_len],
-				gold_fft_scratch.pa,
-				gold_fft_scratch.pb,
-				gold_fft_scratch.tw_fwd,
-				gold_fft_scratch.tw_inv,
-				&.{},
-			);
+				gold_fft_scratch.tw_ready_N = N_gold;
+			} else {
+				const need_digit_len = (a_mag.len + b_mag.len + 1) / 2;
+				var N_gold: usize = 1;
+				while (N_gold < need_digit_len) N_gold <<= 1;
+				try gold_fft_scratch.ensureCapacity(fft_alloc.?, N_gold);
+				gold_fft_scratch.tw_ready_N = 0;
+				@memset(scratch_r[0..r_len], 0);
+				if (a_mag.len == b_mag.len and goldUseTruncated(a_mag.len, N_gold)) {
+					_ = fft.goldMulMagnitudesTruncatedFused(
+						a_mag, b_mag, scratch_r[0..r_len],
+						gold_fft_scratch.pa, gold_fft_scratch.pb,
+						gold_fft_scratch.tw_fwd, gold_fft_scratch.tw_inv,
+					);
+				} else _ = fft.goldMulMagnitudesWithLayout(
+					.fused,
+					a_mag,
+					b_mag,
+					scratch_r[0..r_len],
+					gold_fft_scratch.pa,
+					gold_fft_scratch.pb,
+					gold_fft_scratch.tw_fwd,
+					gold_fft_scratch.tw_inv,
+					&.{},
+				);
+			}
 		},
 		.fft_crt => {
 			_ = try fft.mulMagnitudesCRT(fft_alloc.?, a_mag, b_mag, scratch_r[0..r_len]);

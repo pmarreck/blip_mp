@@ -12,6 +12,7 @@
 const std = @import("std");
 pub const residue = @import("fft_residue.zig").Small;
 pub const gold_residue = @import("fft_residue.zig").Gold;
+pub const gold_shifted_residue = @import("fft_residue.zig").ShiftedGold;
 pub const gold_centered_residue = @import("fft_residue.zig").CenteredGold;
 pub const gold_centered_fast_residue = @import("fft_residue.zig").CenteredGoldFast;
 pub const shifted_residue = @import("fft_residue.zig").Shifted(P);
@@ -2650,23 +2651,26 @@ test "nttRadix4Vec convolution theorem: invR4(R4(a) * R4(b)) = a ⊛ b" {
 pub const GOLDILOCKS_P: u64 = 0xFFFFFFFF00000001;
 const GOLDILOCKS_EPSILON: u64 = 0xFFFFFFFF; // 2^32 - 1 = -p mod 2^64
 
-/// (a + b) mod GOLDILOCKS_P. Inputs in [0, p).
+/// (a + b) mod GOLDILOCKS_P. Inputs in [0, p). Strictly branchless (no jb/cmov).
 pub inline fn goldAddMod(a: u64, b: u64) u64 {
-	const s = @addWithOverflow(a, b);
-	var r: u64 = s[0];
-	if (s[1] != 0 or r >= GOLDILOCKS_P) r +%= GOLDILOCKS_EPSILON;
-	return r;
+	const sum: u128 = @as(u128, a) + @as(u128, b);
+	const lo: u64 = @truncate(sum);
+	const carry: u64 = @truncate(sum >> 64);
+	const r0: u64 = lo +% ((0 -% carry) & GOLDILOCKS_EPSILON);
+	// r0 >= GOLDILOCKS_P iff r0 + EPSILON >= 2^64; subtracting p mod 2^64 == adding EPSILON.
+	const over: u128 = @as(u128, r0) + @as(u128, GOLDILOCKS_EPSILON);
+	const ge_p: u64 = @truncate(over >> 64);
+	return r0 +% ((0 -% ge_p) & GOLDILOCKS_EPSILON);
 }
 
-/// (a - b) mod GOLDILOCKS_P.
+/// (a - b) mod GOLDILOCKS_P. Strictly branchless (no jb/cmov).
 pub inline fn goldSubMod(a: u64, b: u64) u64 {
-	const d = @subWithOverflow(a, b);
-	var r: u64 = d[0];
-	if (d[1] != 0) r -%= GOLDILOCKS_EPSILON;
-	return r;
+	const diff: u128 = (@as(u128, 1) << 64) + @as(u128, a) - @as(u128, b);
+	const borrow: u64 = 1 - @as(u64, @truncate(diff >> 64));
+	return @as(u64, @truncate(diff)) -% ((0 -% borrow) & GOLDILOCKS_EPSILON);
 }
 
-/// 128-bit → mod-p reduction via Solinas form.
+/// 128-bit → mod-p reduction via Solinas form. Strictly branchless (no jb/cmov).
 ///   p = 2^64 - 2^32 + 1  →  2^64 ≡ 2^32 - 1 ≡ EPSILON (mod p)
 ///   x = x_hi · 2^64 + x_lo ≡ x_hi · EPSILON + x_lo (mod p)
 pub inline fn goldReduce128(x: u128) u64 {
@@ -2674,15 +2678,16 @@ pub inline fn goldReduce128(x: u128) u64 {
 	const x_hi: u64 = @truncate(x >> 64);
 	const x_hi_hi: u64 = x_hi >> 32;
 	const x_hi_lo: u64 = x_hi & 0xFFFFFFFF;
-	const t0_sub = @subWithOverflow(x_lo, x_hi_hi);
-	var t0: u64 = t0_sub[0];
-	if (t0_sub[1] != 0) t0 -%= GOLDILOCKS_EPSILON;
-	const t1: u64 = x_hi_lo *% GOLDILOCKS_EPSILON;
-	const t2_add = @addWithOverflow(t0, t1);
-	var r: u64 = t2_add[0];
-	if (t2_add[1] != 0) r +%= GOLDILOCKS_EPSILON;
-	if (r >= GOLDILOCKS_P) r -= GOLDILOCKS_P;
-	return r;
+	const d0: u128 = (@as(u128, 1) << 64) + @as(u128, x_lo) - @as(u128, x_hi_hi);
+	const underflow: u64 = 1 - @as(u64, @truncate(d0 >> 64));
+	const t0: u64 = @as(u64, @truncate(d0)) -% ((0 -% underflow) & GOLDILOCKS_EPSILON);
+	const t1: u64 = (x_hi_lo << 32) - x_hi_lo;
+	const sum: u128 = @as(u128, t0) + @as(u128, t1);
+	const carry: u64 = @truncate(sum >> 64);
+	const r0: u64 = @as(u64, @truncate(sum)) +% ((0 -% carry) & GOLDILOCKS_EPSILON);
+	const over: u128 = @as(u128, r0) + @as(u128, GOLDILOCKS_EPSILON);
+	const ge_p: u64 = @truncate(over >> 64);
+	return r0 +% ((0 -% ge_p) & GOLDILOCKS_EPSILON);
 }
 
 /// (a * b) mod GOLDILOCKS_P.
@@ -3070,30 +3075,34 @@ pub fn goldTft(a: []u8, twiddles: []const u8, active: usize, count: usize) void 
 }
 
 fn goldTftDispatch(comptime fused: bool, a: []u8, twiddles: []const u8, active: usize, count: usize) void {
-	const n = a.len / gold_residue.slot_bytes;
-	std.debug.assert(n != 0 and n & (n - 1) == 0 and a.len % gold_residue.slot_bytes == 0);
-	std.debug.assert(active <= n and count <= n and twiddles.len / gold_residue.slot_bytes >= n / 2);
-	goldTftInner(fused, a, twiddles, active, count, 1);
+	goldTftDispatchWithCodec(gold_residue, fused, a, twiddles, active, count);
 }
 
-fn goldTftInner(comptime fused: bool, a: []u8, twiddles: []const u8, active: usize, count: usize, stride: usize) void {
-	const n = a.len / gold_residue.slot_bytes;
+fn goldTftDispatchWithCodec(comptime Codec: type, comptime fused: bool, a: []u8, twiddles: []const u8, active: usize, count: usize) void {
+	const n = a.len / Codec.slot_bytes;
+	std.debug.assert(n != 0 and n & (n - 1) == 0 and a.len % Codec.slot_bytes == 0);
+	std.debug.assert(active <= n and count <= n and twiddles.len / Codec.slot_bytes >= n / 2);
+	goldTftInnerWithCodec(Codec, fused, a, twiddles, active, count, 1);
+}
+
+fn goldTftInnerWithCodec(comptime Codec: type, comptime fused: bool, a: []u8, twiddles: []const u8, active: usize, count: usize, stride: usize) void {
+	const n = a.len / Codec.slot_bytes;
 	if (n == 1 or active == 0 or count == 0) return;
 	if (fused and active == n and count == n) {
-		goldNttForwardPairedInner(gold_residue, true, true, a, twiddles, stride);
+		goldNttForwardPairedInner(Codec, true, true, a, twiddles, stride);
 		return;
 	}
 	const half = n >> 1;
 	const child_active = @min(active, half);
 	for (0..child_active) |j| {
-		const x = gold_residue.read(a, j);
-		const y = if (j + half < active) gold_residue.read(a, j + half) else 0;
-		if (count > half) gold_residue.write(a, j + half, goldMulMod(goldSubMod(x, y), gold_residue.read(twiddles, j * stride)));
-		gold_residue.write(a, j, goldAddMod(x, y));
+		const x = Codec.read(a, j);
+		const y = if (j + half < active) Codec.read(a, j + half) else 0;
+		if (count > half) Codec.write(a, j + half, goldMulMod(goldSubMod(x, y), Codec.read(twiddles, j * stride)));
+		Codec.write(a, j, goldAddMod(x, y));
 	}
-	const split = half * gold_residue.slot_bytes;
-	goldTftInner(fused, a[0..split], twiddles, child_active, @min(count, half), 2 * stride);
-	if (count > half) goldTftInner(fused, a[split..], twiddles, child_active, count - half, 2 * stride);
+	const split = half * Codec.slot_bytes;
+	goldTftInnerWithCodec(Codec, fused, a[0..split], twiddles, child_active, @min(count, half), 2 * stride);
+	if (count > half) goldTftInnerWithCodec(Codec, fused, a[split..], twiddles, child_active, count - half, 2 * stride);
 }
 
 /// First `count` entries are frequencies; the suffix contains known N*x values.
@@ -3103,46 +3112,50 @@ pub fn goldItft(a: []u8, tw_fwd: []const u8, tw_inv: []const u8, count: usize) v
 }
 
 fn goldItftDispatch(comptime fused: bool, a: []u8, tw_fwd: []const u8, tw_inv: []const u8, count: usize) void {
-	const n = a.len / gold_residue.slot_bytes;
-	std.debug.assert(n != 0 and n & (n - 1) == 0 and a.len % gold_residue.slot_bytes == 0);
-	std.debug.assert(count <= n and tw_fwd.len / gold_residue.slot_bytes >= n / 2 and tw_inv.len / gold_residue.slot_bytes >= n / 2);
-	goldItftInner(fused, a, tw_fwd, tw_inv, count, 1);
+	goldItftDispatchWithCodec(gold_residue, fused, a, tw_fwd, tw_inv, count);
 }
 
-fn goldItftInner(comptime fused: bool, a: []u8, tw_fwd: []const u8, tw_inv: []const u8, count: usize, stride: usize) void {
-	const n = a.len / gold_residue.slot_bytes;
+fn goldItftDispatchWithCodec(comptime Codec: type, comptime fused: bool, a: []u8, tw_fwd: []const u8, tw_inv: []const u8, count: usize) void {
+	const n = a.len / Codec.slot_bytes;
+	std.debug.assert(n != 0 and n & (n - 1) == 0 and a.len % Codec.slot_bytes == 0);
+	std.debug.assert(count <= n and tw_fwd.len / Codec.slot_bytes >= n / 2 and tw_inv.len / Codec.slot_bytes >= n / 2);
+	goldItftInnerWithCodec(Codec, fused, a, tw_fwd, tw_inv, count, 1);
+}
+
+fn goldItftInnerWithCodec(comptime Codec: type, comptime fused: bool, a: []u8, tw_fwd: []const u8, tw_inv: []const u8, count: usize, stride: usize) void {
+	const n = a.len / Codec.slot_bytes;
 	if (n == 1 or count == 0) return;
 	if (fused and count == n) {
-		goldNttInversePairedInner(gold_residue, true, true, a, tw_inv, stride);
+		goldNttInversePairedInner(Codec, true, true, a, tw_inv, stride);
 		return;
 	}
 	const half = n >> 1;
-	const split = half * gold_residue.slot_bytes;
+	const split = half * Codec.slot_bytes;
 	if (count <= half) {
 		// Known N*x tails become the child's (N/2)*(x+y) tails.
 		for (count..half) |j| {
-			const sum = goldAddMod(gold_residue.read(a, j), gold_residue.read(a, j + half));
+			const sum = goldAddMod(Codec.read(a, j), Codec.read(a, j + half));
 			const halved = (sum >> 1) + (if (sum & 1 != 0) (GOLDILOCKS_P + 1) / 2 else @as(u64, 0));
-			gold_residue.write(a, j, halved);
+			Codec.write(a, j, halved);
 		}
-		goldItftInner(fused, a[0..split], tw_fwd, tw_inv, count, 2 * stride);
+		goldItftInnerWithCodec(Codec, fused, a[0..split], tw_fwd, tw_inv, count, 2 * stride);
 		for (0..half) |j| {
-			const x = gold_residue.read(a, j);
-			gold_residue.write(a, j, goldSubMod(goldAddMod(x, x), gold_residue.read(a, j + half)));
+			const x = Codec.read(a, j);
+			Codec.write(a, j, goldSubMod(goldAddMod(x, x), Codec.read(a, j + half)));
 		}
 	} else {
-		goldItftInner(fused, a[0..split], tw_fwd, tw_inv, half, 2 * stride);
+		goldItftInnerWithCodec(Codec, fused, a[0..split], tw_fwd, tw_inv, half, 2 * stride);
 		const right_count = count - half;
 		for (right_count..half) |j| {
-			const difference = goldSubMod(gold_residue.read(a, j), gold_residue.read(a, j + half));
-			gold_residue.write(a, j + half, goldMulMod(difference, gold_residue.read(tw_fwd, j * stride)));
+			const difference = goldSubMod(Codec.read(a, j), Codec.read(a, j + half));
+			Codec.write(a, j + half, goldMulMod(difference, Codec.read(tw_fwd, j * stride)));
 		}
-		goldItftInner(fused, a[split..], tw_fwd, tw_inv, right_count, 2 * stride);
+		goldItftInnerWithCodec(Codec, fused, a[split..], tw_fwd, tw_inv, right_count, 2 * stride);
 		for (0..half) |j| {
-			const x = gold_residue.read(a, j);
-			const y = goldMulMod(gold_residue.read(a, j + half), gold_residue.read(tw_inv, j * stride));
-			gold_residue.write(a, j, goldAddMod(x, y));
-			gold_residue.write(a, j + half, goldSubMod(x, y));
+			const x = Codec.read(a, j);
+			const y = goldMulMod(Codec.read(a, j + half), Codec.read(tw_inv, j * stride));
+			Codec.write(a, j, goldAddMod(x, y));
+			Codec.write(a, j + half, goldSubMod(x, y));
 		}
 	}
 }
@@ -3273,6 +3286,219 @@ pub fn goldMulMagnitudesTruncated(a: []const u8, b: []const u8, out: []u8, pa: [
 
 pub fn goldMulMagnitudesTruncatedFused(a: []const u8, b: []const u8, out: []u8, pa: []u8, pb: []u8, tw_fwd: []u8, tw_inv: []u8) usize {
 	return goldMulMagnitudesImpl(gold_residue, .paired, true, true, a, b, out, pa, pb, tw_fwd, tw_inv, &.{});
+}
+
+/// Populate forward and inverse Goldilocks twiddle tables for length N in
+/// `Codec`'s canonical BLIP representation, keeping running powers in registers.
+pub fn goldPrepareTwiddles(comptime Codec: type, N: usize, tw_fwd: []u8, tw_inv: []u8) void {
+	if (N <= 1) return;
+	const half = N / 2;
+	std.debug.assert(tw_fwd.len / Codec.slot_bytes >= half);
+	std.debug.assert(tw_inv.len / Codec.slot_bytes >= half);
+	const omega_n = goldNthRootOfUnity(N);
+	const omega_n_inv = goldInvMod(omega_n);
+	var wf: u64 = 1;
+	var wi: u64 = 1;
+	for (0..half) |j| {
+		Codec.write(tw_fwd, j, wf);
+		Codec.write(tw_inv, j, wi);
+		wf = goldMulMod(wf, omega_n);
+		wi = goldMulMod(wi, omega_n_inv);
+	}
+}
+
+/// Maximum shorter-operand byte length for 24-bit Goldilocks digit packing:
+/// 65536 digits * (2^24 - 1)^2 = 2^64 - 2^41 + 2^16 < GOLDILOCKS_P.
+pub const GOLD_24BIT_MAX_SHORTER_BYTES: usize = 65536 * 3;
+
+/// Branchless shifted-BLIP Goldilocks multiplication with 24-bit digit packing,
+/// truncated fused transforms, optional cached twiddles, and squaring shortcut.
+// @big_o {"function":"goldMulMagnitudesShifted24","id":"gold_shifted24","n":"combined bytes","work":"NTT butterflies","model":"O(n log n)"}
+pub fn goldMulMagnitudesShifted24(
+	a: []const u8,
+	b: []const u8,
+	out: []u8,
+	pa: []u8,
+	pb: []u8,
+	tw_fwd: []u8,
+	tw_inv: []u8,
+	twiddles_ready: bool,
+	squaring: bool,
+) usize {
+	const Codec = gold_shifted_residue;
+	if (a.len == 0 or b.len == 0) return 0;
+	const need_byte_len = a.len + b.len;
+	std.debug.assert(out.len >= need_byte_len);
+
+	const da = (a.len + 2) / 3;
+	const db = (b.len + 2) / 3;
+	std.debug.assert(@min(da, db) <= 65536);
+	const coefficients = da + db - 1;
+	var N: usize = 1;
+	while (N < coefficients) N <<= 1;
+
+	const pa_n = pa[0 .. N * Codec.slot_bytes];
+	const pb_n = pb[0 .. N * Codec.slot_bytes];
+	const tw_fwd_n = tw_fwd[0 .. (N / 2) * Codec.slot_bytes];
+	const tw_inv_n = tw_inv[0 .. (N / 2) * Codec.slot_bytes];
+	if (!twiddles_ready) {
+		goldPrepareTwiddles(Codec, N, tw_fwd_n, tw_inv_n);
+	}
+
+	// Pack operands as 24-bit LE digits (3 bytes per NTT point).
+	{
+		var i: usize = 0;
+		const full_a = a.len / 3;
+		while (i < full_a) : (i += 1) {
+			const off = i * 3;
+			const digit: u64 = @as(u64, a[off]) | (@as(u64, a[off + 1]) << 8) | (@as(u64, a[off + 2]) << 16);
+			Codec.write(pa_n, i, digit);
+		}
+		if (full_a < da) {
+			const off = full_a * 3;
+			var digit: u64 = a[off];
+			if (off + 1 < a.len) digit |= @as(u64, a[off + 1]) << 8;
+			Codec.write(pa_n, full_a, digit);
+		}
+	}
+	if (!squaring) {
+		var i: usize = 0;
+		const full_b = b.len / 3;
+		while (i < full_b) : (i += 1) {
+			const off = i * 3;
+			const digit: u64 = @as(u64, b[off]) | (@as(u64, b[off + 1]) << 8) | (@as(u64, b[off + 2]) << 16);
+			Codec.write(pb_n, i, digit);
+		}
+		if (full_b < db) {
+			const off = full_b * 3;
+			var digit: u64 = b[off];
+			if (off + 1 < b.len) digit |= @as(u64, b[off + 1]) << 8;
+			Codec.write(pb_n, full_b, digit);
+		}
+	}
+
+	// Use full fused radix-4 NTT (every pair of stages fused in registers);
+	// TFT's unfused radix-2 top levels and extra inverse pass cost more than
+	// full radix-4 when occupancy exceeds ~60%.
+	const use_tft = false;
+	if (use_tft) {
+		goldTftDispatchWithCodec(Codec, true, pa_n, tw_fwd_n, da, coefficients);
+		if (squaring) {
+			for (0..coefficients) |k| {
+				const v = Codec.read(pa_n, k);
+				Codec.write(pa_n, k, goldMulMod(v, v));
+			}
+		} else {
+			goldTftDispatchWithCodec(Codec, true, pb_n, tw_fwd_n, db, coefficients);
+			for (0..coefficients) |k| {
+				Codec.write(pa_n, k, goldMulMod(Codec.read(pa_n, k), Codec.read(pb_n, k)));
+			}
+		}
+		Codec.clear(pa_n[coefficients * Codec.slot_bytes ..]);
+		goldItftDispatchWithCodec(Codec, true, pa_n, tw_fwd_n, tw_inv_n, coefficients);
+	} else {
+		Codec.clear(pa_n[da * Codec.slot_bytes ..]);
+		goldNttForwardWithCodec(Codec, true, pa_n, tw_fwd_n);
+		if (squaring) {
+			for (0..N) |k| {
+				const v = Codec.read(pa_n, k);
+				Codec.write(pa_n, k, goldMulMod(v, v));
+			}
+		} else {
+			Codec.clear(pb_n[db * Codec.slot_bytes ..]);
+			goldNttForwardWithCodec(Codec, true, pb_n, tw_fwd_n);
+			for (0..N) |k| {
+				Codec.write(pa_n, k, goldMulMod(Codec.read(pa_n, k), Codec.read(pb_n, k)));
+			}
+		}
+		goldNttInverseWithCodec(Codec, true, pa_n, tw_inv_n);
+	}
+
+	// Scale by N^-1 and carry-propagate 24-bit digits into out[0..need_byte_len].
+	const n_inv = goldInvMod(@intCast(N));
+	var carry: u128 = 0;
+	var pos: usize = 0;
+	for (0..coefficients) |k| {
+		const coeff = goldMulMod(Codec.read(pa_n, k), n_inv);
+		carry += coeff;
+		if (pos < need_byte_len) {
+			out[pos] = @truncate(carry);
+			pos += 1;
+		}
+		if (pos < need_byte_len) {
+			out[pos] = @truncate(carry >> 8);
+			pos += 1;
+		}
+		if (pos < need_byte_len) {
+			out[pos] = @truncate(carry >> 16);
+			pos += 1;
+		}
+		carry >>= 24;
+	}
+	while (pos < need_byte_len) : (pos += 1) {
+		out[pos] = @truncate(carry);
+		carry >>= 8;
+	}
+	std.debug.assert(carry == 0);
+	var canon = need_byte_len;
+	while (canon > 0 and out[canon - 1] == 0) canon -= 1;
+	return canon;
+}
+
+test "goldMulMagnitudesShifted24 matches GMP across packing, TFT, squaring and carry boundaries" {
+	const gmp = @import("gmp_test_support");
+	var rng = std.Random.DefaultPrng.init(0x24B1_601D);
+	const pairs = [_][2]usize{
+		.{ 1, 1 }, .{ 2, 3 }, .{ 3, 3 }, .{ 4, 5 }, .{ 7, 13 },
+		.{ 32, 32 }, .{ 96, 96 }, .{ 257, 511 }, .{ 4095, 4097 }, .{ 8192, 8192 },
+	};
+	for (pairs) |sizes| {
+		const a = try testing.allocator.alloc(u8, sizes[0]);
+		defer testing.allocator.free(a);
+		const b = try testing.allocator.alloc(u8, sizes[1]);
+		defer testing.allocator.free(b);
+		const expected = try testing.allocator.alloc(u8, a.len + b.len);
+		defer testing.allocator.free(expected);
+		const result = try testing.allocator.alloc(u8, expected.len + 2);
+		defer testing.allocator.free(result);
+		const coeffs = (a.len + 2) / 3 + (b.len + 2) / 3 - 1;
+		var n: usize = 1;
+		while (n < coeffs) n <<= 1;
+		const slot = gold_shifted_residue.slot_bytes;
+		const pa = try testing.allocator.alloc(u8, n * slot);
+		defer testing.allocator.free(pa);
+		const pb = try testing.allocator.alloc(u8, n * slot);
+		defer testing.allocator.free(pb);
+		const tw_f = try testing.allocator.alloc(u8, (n / 2) * slot);
+		defer testing.allocator.free(tw_f);
+		const tw_i = try testing.allocator.alloc(u8, (n / 2) * slot);
+		defer testing.allocator.free(tw_i);
+		for (0..3) |pat| {
+			if (pat == 0) {
+				rng.random().bytes(a);
+				rng.random().bytes(b);
+			} else if (pat == 1) {
+				@memset(a, 0xFF);
+				@memset(b, 0xFF);
+			} else {
+				@memset(a, 0);
+				@memset(b, 0xFF);
+				a[a.len - 1] = 0x80;
+			}
+			const exp_len = try gmp.product(a, b, expected);
+			@memset(result, 0xa5);
+			const len = goldMulMagnitudesShifted24(a, b, result[1 .. result.len - 1], pa, pb, tw_f, tw_i, pat > 0, false);
+			try testing.expectEqualSlices(u8, expected[0..exp_len], result[1..][0..len]);
+			try testing.expectEqual(@as(u8, 0xa5), result[0]);
+			try testing.expectEqual(@as(u8, 0xa5), result[result.len - 1]);
+			if (sizes[0] == sizes[1]) {
+				const sq_exp_len = try gmp.product(a, a, expected);
+				@memset(result, 0xa5);
+				const sq_len = goldMulMagnitudesShifted24(a, a, result[1 .. result.len - 1], pa, pb, tw_f, tw_i, true, true);
+				try testing.expectEqualSlices(u8, expected[0..sq_exp_len], result[1..][0..sq_len]);
+			}
+		}
+	}
 }
 
 /// Experimental layout selection; paired layouts require no Stockham scratch.
