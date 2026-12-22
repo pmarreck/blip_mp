@@ -104,6 +104,7 @@ test "production arithmetic has byte storage without limb array views" {
 		.{ "bignum.zig", @embedFile("bignum.zig") },
 		.{ "tier3.zig", @embedFile("tier3.zig") },
 		.{ "mul_dispatch.zig", @embedFile("mul_dispatch.zig") },
+		.{ "div_fast.zig", @embedFile("div_fast.zig") },
 		.{ "fft.zig", @embedFile("fft.zig") },
 		.{ "chunks.zig", @embedFile("chunks.zig") },
 		.{ "fft_residue.zig", @embedFile("fft_residue.zig") },

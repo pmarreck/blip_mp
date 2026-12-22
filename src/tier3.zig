@@ -18,6 +18,7 @@ const encoding = @import("encoding.zig");
 const fft = @import("fft.zig");
 const byte_chunks = @import("chunks.zig");
 const mul_dispatch = @import("mul_dispatch.zig");
+const div_fast = @import("div_fast.zig");
 
 // FFT dispatch threshold (bytes per operand). Operand payload-byte count
 // at-or-above which the production multiply path uses the NTT-based
@@ -1458,37 +1459,8 @@ pub const SingleU64DivModResult = struct { q_len: usize, rem: u64 };
 /// byte by byte before the complete chunks, preserving the same invariant.
 /// Caller guarantees b != 0.
 pub fn divModSingleU64(a: []u8, a_len: usize, b: u64) SingleU64DivModResult {
-	std.debug.assert(b != 0);
-	if (a_len == 0) return .{ .q_len = 0, .rem = 0 };
-
-	// Per-byte processing of the high tail so the remaining a[0..aligned_high]
-	// is an integer multiple of 8 bytes.
-	const aligned_high: usize = a_len - (a_len % 8);
-	var r: u64 = 0;
-	var i: usize = a_len;
-	while (i > aligned_high) {
-		i -= 1;
-		// 72-bit window safely fits in u128 (8-bit shift + 64-bit r).
-		const w: u128 = (@as(u128, r) << 8) | @as(u128, a[i]);
-		const q: u64 = @truncate(w / @as(u128, b));
-		// r < b implies this window is below b * 256, so q fits one byte.
-		a[i] = @intCast(q);
-		r = @intCast(w % @as(u128, b));
-	}
-
-	// Chunked u64 high-to-low.
-	while (i >= 8) {
-		i -= 8;
-		const chunk: u64 = std.mem.readInt(u64, a[i..][0..8], .little);
-		const w: u128 = (@as(u128, r) << 64) | @as(u128, chunk);
-		const q: u64 = @truncate(w / @as(u128, b));
-		std.mem.writeInt(u64, a[i..][0..8], q, .little);
-		r = @truncate(w % @as(u128, b));
-	}
-
-	var n = a_len;
-	while (n > 0 and a[n - 1] == 0) n -= 1;
-	return .{ .q_len = n, .rem = r };
+	const got = div_fast.divModSingleU64Fast(a, a_len, b);
+	return .{ .q_len = got.q_len, .rem = got.rem };
 }
 
 /// Conservative experimental boundary from the first measured winning length.
@@ -2641,10 +2613,7 @@ pub fn divModBurnikelZieglerScratchNeed(u_len: usize, v_len: usize) usize {
 /// 128/64 udiv with a multiply-add. Reference: Möller & Granlund 2010,
 /// "Improved division by invariant integers", IEEE Trans. Comput., Alg. 2.
 inline fn invertChunk(d: u64) u64 {
-	std.debug.assert((d >> 63) == 1); // d must be normalized.
-	// numer = 2^128 - 1 - d * 2^64 = ((~d) << 64) | (2^64 - 1)
-	const numer: u128 = (@as(u128, ~d) << 64) | std.math.maxInt(u64);
-	return @truncate(numer / @as(u128, d));
+	return div_fast.invertChunkFast(d);
 }
 
 /// Möller-Granlund Algorithm 4: 2-chunk / 1-chunk division using the
@@ -2812,7 +2781,7 @@ pub fn divModKnuthU64(
 	// When s != 0, allocate scratch: stack fast-path for v_len ≤ 1024 chunks
 	// (= 64K-bit, covers RSA-32K+); per-thread cached heap fallback
 	// (vn_scratch) for anything larger.
-	const VN_FAST_MAX = 1024;
+	const VN_FAST_MAX = 128;
 	var vn_stack: [VN_FAST_MAX * 8]u8 = undefined;
 	const vn: []const u8 = if (s == 0) v[(0) * 8 .. (v_len) * 8] else blk: {
 		const buf: []u8 = if (v_len <= VN_FAST_MAX) vn_stack[(0) * 8 .. (v_len) * 8] else heap_blk: {
@@ -2888,43 +2857,24 @@ pub fn divModKnuthU64(
 			qhat = dq.q;
 		}
 
-		// D4: Multiply and subtract  u[j..j+n+1] -= qhat * vn[0..n].
-		// Per-chunk scheme:
-		//   p = qhat * vn[k]              (u128: high64 = mul carry, low64 = digit)
-		//   total_sub = low64 + carry_lo  (u128 to absorb carry)
-		//   diff = u[j+k] - total_sub_lo  (with borrow tracking)
-		//   carry_lo := total_sub_hi + p_hi (next position's pending subtraction lo)
-		//   borrow accumulates across chunks.
-		// (Tried collapsing carry_lo + borrow into a single `cl` chain à la
-		// GMP's plain-C mpn_submul_1 — empirically LLVM compiles this two-var
-		// form ~20-30% faster at sizes ≥ 2K-bit because the independent
-		// chains give the dual ALU pipes more slack to interleave.)
-		var carry_lo: u64 = 0;
-		var borrow: u64 = 0;
+		// D4: Multiply and subtract u[j..j+n+1] -= qhat * vn[0..n].
+		// Uses single-carry u128 arithmetic rather than @subWithOverflow tuples
+		// so Zig 0.16 LLVM does not emit dead `setb` stack spills inside the loop.
+		// Overflow proof: qhat*vn[k] + carry <= (B-1)^2 + (B-1) = (B-1)*B; when
+		// p_hi == B-1, p_lo == 0 so (u_k < p_lo) is false, hence carry <= B-1.
+		var carry: u64 = 0;
 		var k: usize = 0;
 		while (k < n) : (k += 1) {
-			const p: u128 = @as(u128, qhat) * @as(u128, byte_chunks.read(vn, k));
+			const p: u128 = @as(u128, qhat) * @as(u128, byte_chunks.read(vn, k)) + @as(u128, carry);
 			const p_lo: u64 = @truncate(p);
 			const p_hi: u64 = @truncate(p >> 64);
-			// Combine the running carry into this chunk's subtrahend.
-			const sub_full: u128 = @as(u128, p_lo) + @as(u128, carry_lo);
-			const sub_lo: u64 = @truncate(sub_full);
-			const sub_hi: u64 = @truncate(sub_full >> 64);
-			// Now subtract sub_lo plus the previous borrow from u[j+k].
-			const a = byte_chunks.read(u, j + k);
-			const d1 = @subWithOverflow(a, sub_lo);
-			const d2 = @subWithOverflow(d1[0], borrow);
-			byte_chunks.write(u, j + k, d2[0]);
-			borrow = @as(u64, d1[1]) + @as(u64, d2[1]);
-			// Next chunk's "pending subtrahend" = high 64 of p plus any high overflow of sub_full.
-			carry_lo = p_hi + sub_hi;
+			const u_k = byte_chunks.read(u, j + k);
+			byte_chunks.write(u, j + k, u_k -% p_lo);
+			carry = p_hi + @intFromBool(u_k < p_lo);
 		}
-		// Final chunk: subtract carry_lo + borrow from u[j+n].
 		const a_top = byte_chunks.read(u, j + n);
-		const dfin1 = @subWithOverflow(a_top, carry_lo);
-		const dfin2 = @subWithOverflow(dfin1[0], borrow);
-		byte_chunks.write(u, j + n, dfin2[0]);
-		const went_negative = (@as(u64, dfin1[1]) + @as(u64, dfin2[1])) != 0;
+		byte_chunks.write(u, j + n, a_top -% carry);
+		const went_negative = a_top < carry;
 
 		// D5: Test remainder. If negative, decrement qhat and add vn back.
 		if (went_negative) {
@@ -2932,13 +2882,11 @@ pub fn divModKnuthU64(
 			var add_carry: u64 = 0;
 			k = 0;
 			while (k < n) : (k += 1) {
-				const s1 = @addWithOverflow(byte_chunks.read(u, j + k), byte_chunks.read(vn, k));
-				const s2 = @addWithOverflow(s1[0], add_carry);
-				byte_chunks.write(u, j + k, s2[0]);
-				add_carry = @as(u64, s1[1]) + @as(u64, s2[1]);
+				const sum: u128 = @as(u128, byte_chunks.read(u, j + k)) + @as(u128, byte_chunks.read(vn, k)) + @as(u128, add_carry);
+				byte_chunks.write(u, j + k, @truncate(sum));
+				add_carry = @truncate(sum >> 64);
 			}
-			// Final carry into u[j+n] cancels the negative we detected.
-			byte_chunks.write(u, j + n, byte_chunks.read(u, j + n) +% (add_carry));
+			byte_chunks.write(u, j + n, byte_chunks.read(u, j + n) +% add_carry);
 		}
 
 		byte_chunks.write(q, j, qhat);

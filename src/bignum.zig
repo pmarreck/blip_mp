@@ -44,6 +44,7 @@ const byte_chunks = @import("chunks.zig");
 const encoding = @import("encoding.zig");
 const tier3 = @import("tier3.zig");
 const mul_dispatch = @import("mul_dispatch.zig");
+const div_fast = @import("div_fast.zig");
 
 pub const INLINE_CAP: usize = 24;
 const SENTINEL_HEAP: u8 = 0xFF;
@@ -619,6 +620,11 @@ pub const Mp = struct {
 	fn divModWithReciprocal(comptime reciprocal: bool, q: *Mp, rem: *Mp, a: *const Mp, b: *const Mp) ArithError!void {
 		// Reject division by zero up front (cheap with cached sign).
 		if (b.cached_sign == 0) return error.DivisionByZero;
+		if (a.cached_sign == 0) {
+			storeZeroInline(q);
+			storeZeroInline(rem);
+			return;
+		}
 
 		if (a.inline_len <= 9 and b.inline_len <= 9) {
 			const av = decodeInlineSmall(a);
@@ -631,6 +637,27 @@ pub const Mp = struct {
 				try rem.setI64(rv);
 				return;
 			}
+		}
+		const a_mlen = magLenPosTrimmed(a);
+		const b_mlen = magLenPosTrimmed(b);
+		if (a_mlen <= 16 and b_mlen <= 16) {
+			const a_neg = a.cached_sign < 0;
+			const b_neg = b.cached_sign < 0;
+			const a_mag = loadMagU128FromPay(a.payload(), a.cached_sign, a_mlen);
+			const b_mag = loadMagU128FromPay(b.payload(), b.cached_sign, b_mlen);
+			var q_mag: u128 = undefined;
+			var r_mag: u128 = undefined;
+			if (b_mlen <= 8) {
+				const res = div_fast.divModU128ByU64(a_mag, @intCast(b_mag));
+				q_mag = res.q;
+				r_mag = res.r;
+			} else {
+				q_mag = a_mag / b_mag;
+				r_mag = a_mag % b_mag;
+			}
+			if (q_mag == 0) storeZeroInline(q) else storeMagU128Inline(q, q_mag, a_neg != b_neg);
+			if (r_mag == 0) storeZeroInline(rem) else storeMagU128Inline(rem, r_mag, a_neg);
+			return;
 		}
 		try tier3DivModOp(reciprocal, q, rem, a, b);
 	}
@@ -3553,33 +3580,54 @@ fn powmMontgomery(comptime symmetric: bool, r: *Mp, base_red: *const Mp, exp: *c
 /// Threshold (in payload bytes of the divisor) above which `tier3DivModOp`
 /// routes to byte-buffer Burnikel-Ziegler instead of chunk-reading Knuth.
 /// Retained while paired kernel improvements are qualified against the public
-/// path. This is a real large-input threshold, not a disabled branch. Current
-/// measurements and their limits are in docs/plan_context/performance-follow-up.md.
-const BZ_INTEGRATION_THRESHOLD: usize = 99999;
-
 /// Tier-3 truncated division with GMP `mpz_tdiv_qr` sign conventions.
 fn tier3DivModOp(comptime reciprocal: bool, q: *Mp, rem: *Mp, a: *const Mp, b: *const Mp) ArithError!void {
 	const a_bytes = a.bytes();
 	const b_bytes = b.bytes();
 	const a_pay = a_bytes[a.cached_pay_off .. a.cached_pay_off + a.cached_pay_len];
 	const b_pay = b_bytes[b.cached_pay_off .. b.cached_pay_off + b.cached_pay_len];
+	const a_mlen = Mp.magLenPosTrimmed(a);
+	const b_mlen = Mp.magLenPosTrimmed(b);
 
-	// Burnikel-Ziegler dispatch for large divisors. Falls through to the
-	// chunk-reading Knuth path otherwise.
-	if (b_pay.len >= BZ_INTEGRATION_THRESHOLD) {
-		try tier3DivModOpBZ(q, rem, a_pay, b_pay);
+	// Guarded Burnikel-Ziegler dispatch for large divisors with sufficient
+	// quotient length. Checking the gap BEFORE entering tier3DivModOpBZWith
+	// avoids arena and magnitude-copy overhead on short-quotient divisions.
+	if (div_fast.shouldUseBurnikelZiegler(a_mlen, b_mlen)) {
+		try tier3DivModOpBZWith(tier3.divModBurnikelZieglerGuarded, q, rem, a_pay, b_pay);
 		return;
 	}
 
-	// Quotient/remainder byte buffers must hold the chunk-aligned
-	// (8-byte multiple) raw write from divModKnuthU64 before its trailing-zero
-	// trim. Round up to the next multiple of 8, then add +2 slack for sign
-	// bytes and canonicalization.
 	const q_pay_max = ((a_pay.len + 7) & ~@as(usize, 7)) + 2;
 	const r_pay_max = ((b_pay.len + 7) & ~@as(usize, 7)) + 2;
 	const work_need = tier3.divModSignedScratchNeed(a_pay.len, b_pay.len);
 
-	// Stack scratch for small sizes; per-thread div_scratch cache for large.
+	// Small-stack fast path avoids touching a 16 KB stack frame for <= 256B dividends.
+	if (q_pay_max <= 272 and r_pay_max <= 272 and work_need <= 1280) {
+		var sq: [272]u8 = undefined;
+		var sr: [272]u8 = undefined;
+		var sw: [1280]u8 = undefined;
+		const got = if (reciprocal)
+			tier3.divModSignedReciprocal(a_pay, b_pay, sq[0..q_pay_max], sr[0..r_pay_max], sw[0..work_need])
+		else
+			tier3.divModSigned(a_pay, b_pay, sq[0..q_pay_max], sr[0..r_pay_max], sw[0..work_need]);
+		try writeMpFromPayload(q, sq[0..got.q_len]);
+		try writeMpFromPayload(rem, sr[0..got.r_len]);
+		return;
+	}
+
+	try @call(.never_inline, tier3DivModOpLarge, .{ reciprocal, q, rem, a_pay, b_pay, q_pay_max, r_pay_max, work_need });
+}
+
+fn tier3DivModOpLarge(
+	comptime reciprocal: bool,
+	q: *Mp,
+	rem: *Mp,
+	a_pay: []const u8,
+	b_pay: []const u8,
+	q_pay_max: usize,
+	r_pay_max: usize,
+	work_need: usize,
+) ArithError!void {
 	const STACK_PAY = 4096;
 	const STACK_WORK = 8192;
 	var stack_q: [STACK_PAY]u8 = undefined;
@@ -3596,9 +3644,11 @@ fn tier3DivModOp(comptime reciprocal: bool, q: *Mp, rem: *Mp, a: *const Mp, b: *
 	const r_buf: []u8 = if (r_pay_max <= stack_r.len) stack_r[0..r_pay_max] else tier3.div_scratch.r_buf[0..r_pay_max];
 	const w_buf: []u8 = if (work_need <= stack_w.len) stack_w[0..work_need] else tier3.div_scratch.w_buf[0..work_need];
 
-	const got = if (reciprocal) tier3.divModSignedReciprocal(a_pay, b_pay, q_buf, r_buf, w_buf) else tier3.divModSigned(a_pay, b_pay, q_buf, r_buf, w_buf);
+	const got = if (reciprocal)
+		tier3.divModSignedReciprocal(a_pay, b_pay, q_buf, r_buf, w_buf)
+	else
+		tier3.divModSigned(a_pay, b_pay, q_buf, r_buf, w_buf);
 
-	// Write canonical BLIP for q and rem from the produced two's-comp payloads.
 	try writeMpFromPayload(q, q_buf[0..got.q_len]);
 	try writeMpFromPayload(rem, r_buf[0..got.r_len]);
 }
@@ -4174,6 +4224,15 @@ inline fn loadMagU128FromPay(pay: []const u8, sign: i8, mlen: usize) u128 {
 	@memcpy(tmp[0..mlen], pay[0..mlen]);
 	const v = std.mem.readInt(u128, &tmp, .little);
 	return if (sign < 0) 0 -% v else v;
+}
+
+inline fn storeZeroInline(r: *Mp) void {
+	r.inline_buf[0] = 0x00;
+	r.inline_len = 1;
+	r.heap_offset = 0;
+	r.cached_pay_off = 0;
+	r.cached_pay_len = 1;
+	r.cached_sign = 0;
 }
 
 /// Encode a non-zero u128 magnitude + sign directly into r.inline_buf.
