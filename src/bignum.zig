@@ -45,6 +45,8 @@ const encoding = @import("encoding.zig");
 const tier3 = @import("tier3.zig");
 const mul_dispatch = @import("mul_dispatch.zig");
 const div_fast = @import("div_fast.zig");
+const inv_fast = @import("inv_fast.zig");
+const mont_fast = @import("mont_fast.zig");
 
 pub const INLINE_CAP: usize = 24;
 const SENTINEL_HEAP: u8 = 0xFF;
@@ -1077,37 +1079,159 @@ pub const Mp = struct {
 	///
 	/// Errors: `DivisionByZero` if `m == 0`. Modulus sign is ignored (taken
 	/// absolute). `a` is reduced into [0, |m|) before the algorithm runs.
+	inline fn readTrimmedU128(mag: []const u8) u128 {
+		std.debug.assert(mag.len <= 16);
+		if (mag.len == 16) return std.mem.readInt(u128, mag[0..16], .little);
+		if (mag.len == 8) return std.mem.readInt(u64, mag[0..8], .little);
+		var buf: [16]u8 = [_]u8{0} ** 16;
+		@memcpy(buf[0..mag.len], mag);
+		return std.mem.readInt(u128, &buf, .little);
+	}
+
+	inline fn trimmedPosMag(self: *const Mp) []const u8 {
+		const pay = self.payload();
+		var n = pay.len;
+		while (n > 0 and pay[n - 1] == 0) n -= 1;
+		return pay[0..n];
+	}
+
+	inline fn cmpUnsignedLE(a: []const u8, b: []const u8) std.math.Order {
+		if (a.len != b.len) return std.math.order(a.len, b.len);
+		var i = a.len;
+		while (i > 0) {
+			i -= 1;
+			if (a[i] != b[i]) return std.math.order(a[i], b[i]);
+		}
+		return .eq;
+	}
+
 	pub fn invMod(r: *Mp, a: *const Mp, m: *const Mp) ArithError!bool {
 		if (m.cached_sign == 0) return error.DivisionByZero;
-		// Dispatch tiers:
-		//   < 96 bits:   classical EEA (Lehmer's matrix overhead doesn't pay off)
-		//   96..1023:    Lehmer with u62 matrix (M9)
-		//   >= 1024:     wider-window Lehmer with u128 matrix (M10) — batches
-		//                ~2× more single-precision EEA steps per multi-precision
-		//                matrix-apply, giving 1.06–1.6× speedup at RSA sizes.
-		//
-		// The explicit recursive entry point is not selected here. Paired
-		// exact-width measurements near its 4096-bit entry threshold favor
-		// wider-window Lehmer. Historical nominal-width fixtures below that
-		// threshold exercised a fallback rather than recursive HGCD. See
-		// docs/plan_context/performance-follow-up.md for current evidence.
-		const m_bits = m.bitLen();
-		if (m_bits < 96) return invModClassical(r, a, m);
-		// Stein's binary GCD wins at 128-bit (2.5× over Lehmer in internal
-		// bench; closes the external 4.65× gap to GMP at this size).
-		// Above ~192 bits Lehmer's matrix batching takes over.
-		// Note: must check the PAYLOAD's low byte (the magnitude's parity),
-		// NOT bytes()[0] which is the BLIP header byte.
-		// Stein's inline u128/u256 paths win at sizes ≤ 256-bit magnitude
-		// (u128: 128-bit gap 4.65× → 1.22×; u256: 256-bit gap 3.65× → 2.16×).
-		// u512 was tested and basically ties Lehmer (no benefit), so we cap
-		// the dispatch at 256-bit.
-		const m_pay = m.payload();
-		if (m_bits <= 256 and m_pay.len > 0 and (m_pay[0] & 1) == 1) {
-			return invModStein(r, a, m);
+		const allocator = r.allocator;
+
+		// Avoid copying m when m > 0 (common case).
+		var m_neg_storage = Mp.init(allocator);
+		defer m_neg_storage.deinit();
+		const m_ref: *const Mp = if (m.cached_sign < 0) blk: {
+			var zero = Mp.init(allocator);
+			defer zero.deinit();
+			try zero.setI64(0);
+			try m_neg_storage.sub(&zero, m);
+			break :blk &m_neg_storage;
+		} else m;
+
+		const m_mag = m_ref.trimmedPosMag();
+		if (m_mag.len == 1 and m_mag[0] == 1) {
+			try r.setI64(0);
+			return true;
 		}
-		if (m_bits >= 1024) return invModHGCD(r, a, m);
-		return invModLehmer(r, a, m);
+		if (a.cached_sign == 0) {
+			try r.setI64(0);
+			return false;
+		}
+
+		// Register-resident <= 128-bit path (even or odd modulus).
+		if (m_mag.len <= 16) {
+			const m_val = readTrimmedU128(m_mag);
+			var a_val: u128 = undefined;
+			if (a.cached_sign > 0) {
+				const a_mag = a.trimmedPosMag();
+				if (a_mag.len <= 16) {
+					const raw = readTrimmedU128(a_mag);
+					a_val = if (raw < m_val) raw else inv_fast.remU128(raw, m_val);
+				} else {
+					var a_red = Mp.init(allocator);
+					defer a_red.deinit();
+					try euclideanReduce(&a_red, a, m_ref);
+					if (a_red.cached_sign == 0) {
+						try r.setI64(0);
+						return false;
+					}
+					a_val = readTrimmedU128(a_red.trimmedPosMag());
+				}
+			} else {
+				var a_red = Mp.init(allocator);
+				defer a_red.deinit();
+				try euclideanReduce(&a_red, a, m_ref);
+				if (a_red.cached_sign == 0) {
+					try r.setI64(0);
+					return false;
+				}
+				a_val = readTrimmedU128(a_red.trimmedPosMag());
+			}
+			const out = inv_fast.invModU128(a_val, m_val);
+			if (!out.ok) {
+				try r.setI64(0);
+				return false;
+			}
+			try mpSetFromU128(r, out.r);
+			return true;
+		}
+
+		// Multi-precision byte-buffer Lehmer (124-bit window, u64 matrix).
+		var a_red_storage = Mp.init(allocator);
+		defer a_red_storage.deinit();
+		const a_mag: []const u8 = blk: {
+			if (a.cached_sign > 0) {
+				const raw = a.trimmedPosMag();
+				if (cmpUnsignedLE(raw, m_mag) == .lt) break :blk raw;
+			}
+			try euclideanReduce(&a_red_storage, a, m_ref);
+			if (a_red_storage.cached_sign == 0) {
+				try r.setI64(0);
+				return false;
+			}
+			break :blk a_red_storage.trimmedPosMag();
+		};
+
+		var stack_out: [512]u8 = undefined;
+		var heap_out: ?[]u8 = null;
+		defer if (heap_out) |buf| allocator.free(buf);
+		const out_buf: []u8 = if (m_mag.len <= stack_out.len)
+			stack_out[0..m_mag.len]
+		else blk: {
+			const buf = try allocator.alloc(u8, m_mag.len);
+			heap_out = buf;
+			break :blk buf;
+		};
+
+		const ok = try inv_fast.invModBytes(a_mag, m_mag, out_buf, allocator);
+		if (!ok) {
+			try r.setI64(0);
+			return false;
+		}
+
+		// Encode unsigned LE out_buf into canonical positive BLIP in r.
+		var canon_len = m_mag.len;
+		while (canon_len > 0 and out_buf[canon_len - 1] == 0) canon_len -= 1;
+		if (canon_len == 0) {
+			try r.setI64(0);
+			return true;
+		}
+		if (canon_len == 1 and out_buf[0] < 128) {
+			try r.setI64(out_buf[0]);
+			return true;
+		}
+		const need_pad = (out_buf[canon_len - 1] & 0x80) != 0;
+		const pay_len = canon_len + @as(usize, @intFromBool(need_pad));
+		const hdr_len = headerByteCount(pay_len);
+		const total = hdr_len + pay_len;
+
+		var stack_enc: [528]u8 = undefined;
+		var heap_enc: ?[]u8 = null;
+		defer if (heap_enc) |buf| allocator.free(buf);
+		const enc: []u8 = if (total <= stack_enc.len)
+			stack_enc[0..total]
+		else blk: {
+			const buf = try allocator.alloc(u8, total);
+			heap_enc = buf;
+			break :blk buf;
+		};
+		_ = tier3.writeHeader(enc[0..hdr_len], pay_len) catch unreachable;
+		@memcpy(enc[hdr_len .. hdr_len + canon_len], out_buf[0..canon_len]);
+		if (need_pad) enc[hdr_len + canon_len] = 0;
+		try r.setBytes(enc);
+		return true;
 	}
 
 	/// Classical Extended Euclidean Algorithm — kept as the fallback for
@@ -1385,8 +1509,8 @@ pub const Mp = struct {
 
 	/// Set Mp from a u128 (non-negative).
 	fn mpSetFromU128(self: *Mp, val: u128) ArithError!void {
-		if (val == 0) {
-			try self.setI64(0);
+		if (val < 128) {
+			try self.setI64(@intCast(val));
 			return;
 		}
 		// Find canonical byte length.
@@ -3443,50 +3567,38 @@ fn powmMontgomery(comptime symmetric: bool, r: *Mp, base_red: *const Mp, exp: *c
 	std.debug.assert(m_mag_byte_len >= 8);
 	const chunk_count: usize = (m_mag_byte_len + 7) / 8;
 
-	// Allocate the working byte buffers. All sized chunk_count except scratch
-	// which needs 2*k+1 for the wide accumulator.
-	const m_bytes = try allocator.alloc(u8, (chunk_count) * 8);
-	defer allocator.free(m_bytes);
-	const r2 = try allocator.alloc(u8, (chunk_count) * 8);
-	defer allocator.free(r2);
-	const base_mont = try allocator.alloc(u8, (chunk_count) * 8);
-	defer allocator.free(base_mont);
-	const result_mont = try allocator.alloc(u8, (chunk_count) * 8);
-	defer allocator.free(result_mont);
-	const tmp_bytes = try allocator.alloc(u8, (chunk_count) * 8);
-	defer allocator.free(tmp_bytes);
-	const sq_mont = try allocator.alloc(u8, (chunk_count) * 8);
-	defer allocator.free(sq_mont);
-	const scratch = try allocator.alloc(u8, (2 * chunk_count + 1) * 8);
-	defer allocator.free(scratch);
-
-	// Window table: 2^(w-1) odd-power Mont-form base values.
+	// Allocate one contiguous slab for all Montgomery working buffers + window table.
+	const word_bytes: usize = chunk_count * 8;
+	const scratch_bytes: usize = (2 * chunk_count + 1) * 8;
 	const tbl_count: usize = @as(usize, 1) << @intCast(w - 1);
-	const table = try allocator.alloc([]u8, tbl_count);
-	defer {
-		for (table) |t| if (t.len > 0) allocator.free(t);
-		allocator.free(table);
-	}
-	for (table) |*t| t.* = &.{};
-	for (table) |*t| t.* = try allocator.alloc(u8, (chunk_count) * 8);
+	const slab_size: usize = (7 + tbl_count) * word_bytes + scratch_bytes;
+	const slab = try allocator.alloc(u8, slab_size);
+	defer allocator.free(slab);
+
+	const m_bytes = slab[0 * word_bytes .. 1 * word_bytes];
+	const r2 = slab[1 * word_bytes .. 2 * word_bytes];
+	const base_mont = slab[2 * word_bytes .. 3 * word_bytes];
+	var result_mont = slab[3 * word_bytes .. 4 * word_bytes];
+	var tmp_bytes = slab[4 * word_bytes .. 5 * word_bytes];
+	const sq_mont = slab[5 * word_bytes .. 6 * word_bytes];
+	const out_buffer = slab[6 * word_bytes .. 7 * word_bytes];
+	const tbl_base: usize = 7 * word_bytes;
+	const scratch = slab[tbl_base + tbl_count * word_bytes ..][0..scratch_bytes];
 
 	// Pack m into byte buffer. For positive payloads, the magnitude bytes are
 	// payload[0..m_mag_byte_len].
 	tier3.copyMagnitudePadded(m_pay[0..m_mag_byte_len], m_bytes);
 
-	// Pack base into byte buffer (zero-extended to m_mag_byte_len width).
+	// Pack base directly into tmp_bytes (zero-extended to word_bytes).
 	const base_pay = base_red.payload();
 	var base_mag_len: usize = base_pay.len;
 	while (base_mag_len > 0 and base_pay[base_mag_len - 1] == 0) base_mag_len -= 1;
-	const base_padded = try allocator.alloc(u8, m_mag_byte_len);
-	defer allocator.free(base_padded);
-	@memset(base_padded, 0);
-	if (base_mag_len > 0) @memcpy(base_padded[0..base_mag_len], base_pay[0..base_mag_len]);
-	tier3.copyMagnitudePadded(base_padded, tmp_bytes);
+	@memset(tmp_bytes, 0);
+	if (base_mag_len > 0) @memcpy(tmp_bytes[0..base_mag_len], base_pay[0..base_mag_len]);
 
 	// Setup: m_inv_neg, R^2 mod m.
 	const m_inv_neg = tier3.modInvNeg64(byte_chunks.read(m_bytes, 0));
-	tier3.computeR2ModM(m_bytes, r2);
+	mont_fast.computeR2ModMFast(m_bytes, m_inv_neg, r2, scratch);
 
 	// to_mont(base) = montMul(base, R^2)
 	tier3.montMul(tmp_bytes, r2, m_bytes, m_inv_neg, base_mont, scratch);
@@ -3496,13 +3608,15 @@ fn powmMontgomery(comptime symmetric: bool, r: *Mp, base_red: *const Mp, exp: *c
 	tier3.montMul(tmp_bytes, r2, m_bytes, m_inv_neg, result_mont, scratch);
 
 	// table[0] = base_mont; sq_mont = base_mont^2 (Mont form).
-	@memcpy(table[0], base_mont);
+	@memcpy(slab[tbl_base .. tbl_base + word_bytes], base_mont);
 	if (symmetric) tier3.montSquare(base_mont, m_bytes, m_inv_neg, sq_mont, scratch)
 	else tier3.montMul(base_mont, base_mont, m_bytes, m_inv_neg, sq_mont, scratch);
 	// table[k] = table[k-1] * sq_mont (Mont form).
 	var k_idx: usize = 1;
 	while (k_idx < tbl_count) : (k_idx += 1) {
-		tier3.montMul(table[k_idx - 1], sq_mont, m_bytes, m_inv_neg, table[k_idx], scratch);
+		const prev_t = slab[tbl_base + (k_idx - 1) * word_bytes ..][0..word_bytes];
+		const cur_t = slab[tbl_base + k_idx * word_bytes ..][0..word_bytes];
+		tier3.montMul(prev_t, sq_mont, m_bytes, m_inv_neg, cur_t, scratch);
 	}
 
 	// Sliding-window loop, in Mont form.
@@ -3513,7 +3627,7 @@ fn powmMontgomery(comptime symmetric: bool, r: *Mp, base_red: *const Mp, exp: *c
 			// Single squaring; advance by 1 bit. result = result^2 (Mont).
 			if (symmetric) tier3.montSquare(result_mont, m_bytes, m_inv_neg, tmp_bytes, scratch)
 			else tier3.montMul(result_mont, result_mont, m_bytes, m_inv_neg, tmp_bytes, scratch);
-			@memcpy(result_mont, tmp_bytes);
+			std.mem.swap([]u8, &result_mont, &tmp_bytes);
 			i -= 1;
 		} else {
 			const w_isz: isize = @intCast(w);
@@ -3531,12 +3645,13 @@ fn powmMontgomery(comptime symmetric: bool, r: *Mp, base_red: *const Mp, exp: *c
 			while (sq_iter < win_width) : (sq_iter += 1) {
 				if (symmetric) tier3.montSquare(result_mont, m_bytes, m_inv_neg, tmp_bytes, scratch)
 				else tier3.montMul(result_mont, result_mont, m_bytes, m_inv_neg, tmp_bytes, scratch);
-				@memcpy(result_mont, tmp_bytes);
+				std.mem.swap([]u8, &result_mont, &tmp_bytes);
 			}
 			// Multiply by table[(win_val - 1) / 2].
 			const tbl_idx: usize = (@as(usize, @intCast(win_val)) - 1) / 2;
-			tier3.montMul(result_mont, table[tbl_idx], m_bytes, m_inv_neg, tmp_bytes, scratch);
-			@memcpy(result_mont, tmp_bytes);
+			const tbl_entry = slab[tbl_base + tbl_idx * word_bytes ..][0..word_bytes];
+			tier3.montMul(result_mont, tbl_entry, m_bytes, m_inv_neg, tmp_bytes, scratch);
+			std.mem.swap([]u8, &result_mont, &tmp_bytes);
 			i = j - 1;
 		}
 	}
@@ -3544,35 +3659,40 @@ fn powmMontgomery(comptime symmetric: bool, r: *Mp, base_red: *const Mp, exp: *c
 	// from_mont(result_mont) = montMul(result_mont, 1).
 	@memset(tmp_bytes, 0);
 	byte_chunks.write(tmp_bytes, 0, 1);
-	const out_buffer = try allocator.alloc(u8, (chunk_count) * 8);
-	defer allocator.free(out_buffer);
 	tier3.montMul(result_mont, tmp_bytes, m_bytes, m_inv_neg, out_buffer, scratch);
 
-	// Copy the live output bytes. Result is in [0, m), so its magnitude byte
-	// length is <= m_mag_byte_len.
-	const out_bytes = try allocator.alloc(u8, m_mag_byte_len);
-	defer allocator.free(out_bytes);
-	tier3.copyMagnitudePadded(out_buffer, out_bytes);
 	// Trim leading-zero high bytes (canonical magnitude length).
 	var canon_len: usize = m_mag_byte_len;
-	while (canon_len > 0 and out_bytes[canon_len - 1] == 0) canon_len -= 1;
+	while (canon_len > 0 and out_buffer[canon_len - 1] == 0) canon_len -= 1;
 
 	if (canon_len == 0) {
 		try r.setI64(0);
 		return;
 	}
+	if (canon_len == 1 and out_buffer[0] < 128) {
+		try r.setI64(out_buffer[0]);
+		return;
+	}
 
 	// Build canonical positive BLIP payload: append 0x00 sign-extension byte
 	// if high magnitude byte has its top bit set. Then write header + payload.
-	const need_sign_ext = (out_bytes[canon_len - 1] & 0x80) != 0;
+	const need_sign_ext = (out_buffer[canon_len - 1] & 0x80) != 0;
 	const pay_len = canon_len + (if (need_sign_ext) @as(usize, 1) else 0);
 
 	const hdr_len = headerByteCount(pay_len);
 	const total = hdr_len + pay_len;
-	const enc_buf = try allocator.alloc(u8, total);
-	defer allocator.free(enc_buf);
+	var stack_enc: [528]u8 = undefined;
+	var heap_enc: ?[]u8 = null;
+	defer if (heap_enc) |buf| allocator.free(buf);
+	const enc_buf: []u8 = if (total <= stack_enc.len)
+		stack_enc[0..total]
+	else blk: {
+		const buf = try allocator.alloc(u8, total);
+		heap_enc = buf;
+		break :blk buf;
+	};
 	_ = tier3.writeHeader(enc_buf[0..hdr_len], pay_len) catch unreachable;
-	@memcpy(enc_buf[hdr_len .. hdr_len + canon_len], out_bytes[0..canon_len]);
+	@memcpy(enc_buf[hdr_len .. hdr_len + canon_len], out_buffer[0..canon_len]);
 	if (need_sign_ext) enc_buf[hdr_len + canon_len] = 0;
 	try r.setBytes(enc_buf);
 }

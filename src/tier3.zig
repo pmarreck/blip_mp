@@ -18,6 +18,7 @@ const encoding = @import("encoding.zig");
 const fft = @import("fft.zig");
 const byte_chunks = @import("chunks.zig");
 const mul_basecase = @import("mul_basecase.zig");
+const mont_fast = @import("mont_fast.zig");
 const mul_dispatch = @import("mul_dispatch.zig");
 const div_fast = @import("div_fast.zig");
 
@@ -454,59 +455,41 @@ pub fn addPayloads(
 
 	var carry: u64 = 0;
 	var i: usize = 0;
-	// Chunked u512 path: 64 bytes per iter when operands are large enough
-	// (4096-bit and up). Each u512 add compiles to 8 ADCS instructions on
-	// aarch64 — same per-byte throughput as smaller chunks but minimizes
-	// loop branches and load/store insn count. This closes most of the
-	// remaining gap to GMP at 4096+ bits.
+	// Inject carry-in into CF via low 64-bit dummy lane (0xFFFF..FFFF + carry)
+	// so LLVM lowers each 32-byte chunk to ONE single 4-limb adc chain.
 	const both_end = chunkEndForLen(@min(a.len, b.len), n);
-	const both_end_64 = both_end - (both_end % 64);
-	while (i + 64 <= both_end_64) : (i += 64) {
-		const av: u512 = std.mem.readInt(u512, a[i..][0..64], .little);
-		const bv: u512 = std.mem.readInt(u512, b[i..][0..64], .little);
-		const s1 = @addWithOverflow(av, bv);
-		const s2 = @addWithOverflow(s1[0], carry);
-		std.mem.writeInt(u512, out[i..][0..64], s2[0], .little);
-		carry = @as(u64, s1[1]) + @as(u64, s2[1]);
-	}
-	// u256 chunks for the next size band.
-	const both_end_32 = both_end - (both_end % 32);
-	while (i + 32 <= both_end_32) : (i += 32) {
+	const both_end_32 = both_end & ~@as(usize, 31);
+	while (i < both_end_32) : (i += 32) {
 		const av: u256 = std.mem.readInt(u256, a[i..][0..32], .little);
 		const bv: u256 = std.mem.readInt(u256, b[i..][0..32], .little);
-		const s1 = @addWithOverflow(av, bv);
-		const s2 = @addWithOverflow(s1[0], carry);
-		std.mem.writeInt(u256, out[i..][0..32], s2[0], .little);
-		carry = @as(u64, s1[1]) + @as(u64, s2[1]);
+		const x: u321 = (@as(u321, av) << 64) | 0xFFFF_FFFF_FFFF_FFFF;
+		const y: u321 = (@as(u321, bv) << 64) | @as(u321, carry);
+		const sum: u321 = x + y;
+		std.mem.writeInt(u256, out[i..][0..32], @truncate(sum >> 64), .little);
+		carry = @intCast(sum >> 320);
 	}
-	// Drop down to u128 chunks for any remaining 16-byte slot.
 	while (i + 16 <= both_end) : (i += 16) {
 		const av: u128 = std.mem.readInt(u128, a[i..][0..16], .little);
 		const bv: u128 = std.mem.readInt(u128, b[i..][0..16], .little);
-		const s1 = @addWithOverflow(av, bv);
-		const s2 = @addWithOverflow(s1[0], carry);
-		std.mem.writeInt(u128, out[i..][0..16], s2[0], .little);
-		carry = @as(u64, s1[1]) + @as(u64, s2[1]);
+		const sum: u129 = @as(u129, av) + @as(u129, bv) + @as(u129, carry);
+		std.mem.writeInt(u128, out[i..][0..16], @truncate(sum), .little);
+		carry = @intCast(sum >> 128);
 	}
-	// Drop down to u64 chunks for any remaining 8-byte slot in the
-	// "both operands have real bytes" region.
 	while (i + 8 <= both_end) : (i += 8) {
 		const av: u64 = std.mem.readInt(u64, a[i..][0..8], .little);
 		const bv: u64 = std.mem.readInt(u64, b[i..][0..8], .little);
-		const s1 = @addWithOverflow(av, bv);
-		const s2 = @addWithOverflow(s1[0], carry);
-		std.mem.writeInt(u64, out[i..][0..8], s2[0], .little);
-		carry = @as(u64, s1[1]) + @as(u64, s2[1]);
+		const sum: u128 = @as(u128, av) + @as(u128, bv) + @as(u128, carry);
+		std.mem.writeInt(u64, out[i..][0..8], @truncate(sum), .little);
+		carry = @intCast(sum >> 64);
 	}
 	// Continue with remaining full u64 chunks past one operand's real-bytes
 	// boundary. At least one side now reads from sign-extension.
 	while (i + 8 <= n) : (i += 8) {
 		const av: u64 = readPayloadChunk(a, i, sa_word);
 		const bv: u64 = readPayloadChunk(b, i, sb_word);
-		const s1 = @addWithOverflow(av, bv);
-		const s2 = @addWithOverflow(s1[0], carry);
-		std.mem.writeInt(u64, out[i..][0..8], s2[0], .little);
-		carry = @as(u64, s1[1]) + @as(u64, s2[1]);
+		const sum: u128 = @as(u128, av) + @as(u128, bv) + @as(u128, carry);
+		std.mem.writeInt(u64, out[i..][0..8], @truncate(sum), .little);
+		carry = @intCast(sum >> 64);
 	}
 	// Per-byte tail (last < 8 bytes).
 	while (i < n) : (i += 1) {
@@ -570,56 +553,39 @@ pub fn subPayloads(
 
 	var borrow: u64 = 0;
 	var i: usize = 0;
-	// Chunked u512 path: 64 bytes per iter when operands are large enough
-	// (4096-bit and up). Each u512 sub compiles to 8 SBCS instructions on
-	// aarch64. Mirrors the addPayloads chunking ladder.
+	// Widened u257/u129/u128 borrow chains eliminate register spills and
+	// @subWithOverflow dead setb stack stores on x86_64.
 	const both_end = chunkEndForLen(@min(a.len, b.len), n);
-	const both_end_64 = both_end - (both_end % 64);
-	while (i + 64 <= both_end_64) : (i += 64) {
-		const av: u512 = std.mem.readInt(u512, a[i..][0..64], .little);
-		const bv: u512 = std.mem.readInt(u512, b[i..][0..64], .little);
-		const d1 = @subWithOverflow(av, bv);
-		const d2 = @subWithOverflow(d1[0], borrow);
-		std.mem.writeInt(u512, out[i..][0..64], d2[0], .little);
-		borrow = @as(u64, d1[1]) + @as(u64, d2[1]);
-	}
-	// u256 chunks for the next size band.
-	const both_end_32 = both_end - (both_end % 32);
-	while (i + 32 <= both_end_32) : (i += 32) {
+	const both_end_32 = both_end & ~@as(usize, 31);
+	while (i < both_end_32) : (i += 32) {
 		const av: u256 = std.mem.readInt(u256, a[i..][0..32], .little);
 		const bv: u256 = std.mem.readInt(u256, b[i..][0..32], .little);
-		const d1 = @subWithOverflow(av, bv);
-		const d2 = @subWithOverflow(d1[0], borrow);
-		std.mem.writeInt(u256, out[i..][0..32], d2[0], .little);
-		borrow = @as(u64, d1[1]) + @as(u64, d2[1]);
+		const diff: u257 = (@as(u257, 1) << 256) + @as(u257, av) - @as(u257, bv) - @as(u257, borrow);
+		std.mem.writeInt(u256, out[i..][0..32], @truncate(diff), .little);
+		borrow = 1 - @as(u64, @intCast(diff >> 256));
 	}
-	// u128 chunks for the remaining 16-byte slots.
 	while (i + 16 <= both_end) : (i += 16) {
 		const av: u128 = std.mem.readInt(u128, a[i..][0..16], .little);
 		const bv: u128 = std.mem.readInt(u128, b[i..][0..16], .little);
-		const d1 = @subWithOverflow(av, bv);
-		const d2 = @subWithOverflow(d1[0], borrow);
-		std.mem.writeInt(u128, out[i..][0..16], d2[0], .little);
-		borrow = @as(u64, d1[1]) + @as(u64, d2[1]);
+		const diff: u129 = (@as(u129, 1) << 128) + @as(u129, av) - @as(u129, bv) - @as(u129, borrow);
+		std.mem.writeInt(u128, out[i..][0..16], @truncate(diff), .little);
+		borrow = 1 - @as(u64, @intCast(diff >> 128));
 	}
-	// u64 chunks within the both-have-real-bytes region.
 	while (i + 8 <= both_end) : (i += 8) {
 		const av: u64 = std.mem.readInt(u64, a[i..][0..8], .little);
 		const bv: u64 = std.mem.readInt(u64, b[i..][0..8], .little);
-		const d1 = @subWithOverflow(av, bv);
-		const d2 = @subWithOverflow(d1[0], borrow);
-		std.mem.writeInt(u64, out[i..][0..8], d2[0], .little);
-		borrow = @as(u64, d1[1]) + @as(u64, d2[1]);
+		const diff: u128 = @as(u128, av) -% @as(u128, bv) -% @as(u128, borrow);
+		std.mem.writeInt(u64, out[i..][0..8], @truncate(diff), .little);
+		borrow = @intCast(diff >> 127);
 	}
 	// u64 chunks past one operand's real-bytes boundary — at least one side
 	// reads from sign-extension fill words.
 	while (i + 8 <= n) : (i += 8) {
 		const av: u64 = readPayloadChunk(a, i, sa_word);
 		const bv: u64 = readPayloadChunk(b, i, sb_word);
-		const d1 = @subWithOverflow(av, bv);
-		const d2 = @subWithOverflow(d1[0], borrow);
-		std.mem.writeInt(u64, out[i..][0..8], d2[0], .little);
-		borrow = @as(u64, d1[1]) + @as(u64, d2[1]);
+		const diff: u128 = @as(u128, av) -% @as(u128, bv) -% @as(u128, borrow);
+		std.mem.writeInt(u64, out[i..][0..8], @truncate(diff), .little);
+		borrow = @intCast(diff >> 127);
 	}
 	// Per-byte tail (last < 8 bytes).
 	while (i < n) : (i += 1) {
@@ -869,72 +835,7 @@ pub fn mulMagnitudes(a: []const u8, b: []const u8, r: []u8) void {
 /// Aligned u64-chunked variant. Caller must guarantee a.len % 8 == 0 and
 /// r.len >= 2 * a.len. Result is unsigned, always non-negative (a² ≥ 0).
 pub fn squareMagnitudesU64(a: []const u8, r: []u8) void {
-	std.debug.assert(a.len % 8 == 0);
-	std.debug.assert(r.len >= 2 * a.len);
-	if (a.len == 0) return;
-	const a_n = a.len / 8;
-	const r_n = 2 * a_n;
-	@memset(r[0 .. 2 * a.len], 0);
-
-	// Step 1: strict-upper-triangular cross products.
-	// for i < j: r[(i+j)*8..] += a[i] * a[j]
-	var i: usize = 0;
-	while (i < a_n) : (i += 1) {
-		const ai = std.mem.readInt(u64, a[i * 8 ..][0..8], .little);
-		if (ai == 0) continue;
-		var carry: u64 = 0;
-		var j: usize = i + 1;
-		while (j < a_n) : (j += 1) {
-			const aj = std.mem.readInt(u64, a[j * 8 ..][0..8], .little);
-			const r_chunk = std.mem.readInt(u64, r[(i + j) * 8 ..][0..8], .little);
-			const prod: u128 = @as(u128, ai) * @as(u128, aj) + r_chunk + carry;
-			std.mem.writeInt(u64, r[(i + j) * 8 ..][0..8], @truncate(prod), .little);
-			carry = @intCast(prod >> 64);
-		}
-		// Propagate any final carry into higher positions.
-		var pos = i + a_n; // == i + (a_n - 1) + 1
-		while (carry != 0 and pos < r_n) {
-			const r_chunk = std.mem.readInt(u64, r[pos * 8 ..][0..8], .little);
-			const sum: u128 = @as(u128, r_chunk) + @as(u128, carry);
-			std.mem.writeInt(u64, r[pos * 8 ..][0..8], @truncate(sum), .little);
-			carry = @intCast(sum >> 64);
-			pos += 1;
-		}
-	}
-
-	// Step 2: double the result via single bit left-shift.
-	// (Equivalent to multiplying the cross-product sum by 2, since each
-	// off-diagonal term appears symmetrically as a[i]*a[j] + a[j]*a[i].)
-	var shift_carry: u64 = 0;
-	var k: usize = 0;
-	while (k < r_n) : (k += 1) {
-		const chunk = std.mem.readInt(u64, r[k * 8 ..][0..8], .little);
-		const shifted = (chunk << 1) | shift_carry;
-		shift_carry = chunk >> 63;
-		std.mem.writeInt(u64, r[k * 8 ..][0..8], shifted, .little);
-	}
-	// shift_carry overflowing the result buffer would be a sizing bug —
-	// the strict-upper-triangular sum < 2^(64*r_n - 1) so doubling fits.
-	std.debug.assert(shift_carry == 0);
-
-	// Step 3: add diagonal squares a[i]² at position 2i.
-	var sq_carry: u64 = 0;
-	i = 0;
-	while (i < a_n) : (i += 1) {
-		const ai = std.mem.readInt(u64, a[i * 8 ..][0..8], .little);
-		const sq: u128 = @as(u128, ai) * @as(u128, ai);
-		// Low 64 bits → r[2i].
-		const r0 = std.mem.readInt(u64, r[2 * i * 8 ..][0..8], .little);
-		const s0: u128 = @as(u128, r0) + @as(u128, @as(u64, @truncate(sq))) + @as(u128, sq_carry);
-		std.mem.writeInt(u64, r[2 * i * 8 ..][0..8], @truncate(s0), .little);
-		const c0: u64 = @intCast(s0 >> 64);
-		// High 64 bits → r[2i+1].
-		const r1 = std.mem.readInt(u64, r[(2 * i + 1) * 8 ..][0..8], .little);
-		const s1: u128 = @as(u128, r1) + @as(u128, @as(u64, @intCast(sq >> 64))) + @as(u128, c0);
-		std.mem.writeInt(u64, r[(2 * i + 1) * 8 ..][0..8], @truncate(s1), .little);
-		sq_carry = @intCast(s1 >> 64);
-	}
-	std.debug.assert(sq_carry == 0); // result always fits in 2n words.
+	mont_fast.squareMagnitudesU64Fast(a, r);
 }
 
 /// Squaring dispatcher: aligned variant when possible, otherwise fall back
@@ -4017,47 +3918,14 @@ pub fn montMul(
 	out: []u8,
 	scratch: []u8,
 ) void {
-	const k = (m.len / 8);
-	std.debug.assert((a.len / 8) == k and (b.len / 8) == k and (out.len / 8) == k);
-	std.debug.assert((scratch.len / 8) >= 2 * k + 1);
-
-	// Stage 1: schoolbook multiply a * b → t (2k chunks, plus carry slot).
-	@memset(scratch[(0) * 8 .. (2 * k + 1) * 8], 0);
-	var i: usize = 0;
-	while (i < k) : (i += 1) {
-		const ai = byte_chunks.read(a, i);
-		if (ai == 0) continue;
-		var carry: u64 = 0;
-		var j: usize = 0;
-		while (j < k) : (j += 1) {
-			const prod: u128 = @as(u128, ai) * @as(u128, byte_chunks.read(b, j)) + @as(u128, byte_chunks.read(scratch, i + j)) + @as(u128, carry);
-			byte_chunks.write(scratch, i + j, @truncate(prod));
-			carry = @intCast(prod >> 64);
-		}
-		// Propagate the final carry up.
-		var pos: usize = i + k;
-		while (carry != 0 and pos < (scratch.len / 8)) {
-			const sum: u128 = @as(u128, byte_chunks.read(scratch, pos)) + @as(u128, carry);
-			byte_chunks.write(scratch, pos, @truncate(sum));
-			carry = @intCast(sum >> 64);
-			pos += 1;
-		}
-	}
-
-	// Stage 2: Montgomery-reduce t into out.
-	montReduceCios(scratch, m, m_inv_neg, out);
+	mont_fast.montMulFast(a, b, m, m_inv_neg, out, scratch);
 }
 
 /// Montgomery square using the existing symmetric byte-buffer product.
 /// Reduced input and odd modulus have equal, nonzero multiples-of-eight lengths.
 /// Output may alias the input; scratch must be disjoint and hold 2*m.len+8 bytes.
 pub fn montSquare(a: []const u8, m: []const u8, m_inv_neg: u64, out: []u8, scratch: []u8) void {
-	std.debug.assert(m.len != 0 and m.len % 8 == 0);
-	std.debug.assert(a.len == m.len and out.len == m.len);
-	std.debug.assert(scratch.len >= 2 * m.len + 8);
-	squareMagnitudesU64(a, scratch[0 .. 2 * m.len]);
-	@memset(scratch[2 * m.len .. 2 * m.len + 8], 0);
-	montReduceCios(scratch, m, m_inv_neg, out);
+	mont_fast.montSquareFast(a, m, m_inv_neg, out, scratch);
 }
 
 test "Montgomery square matches GMP with dirty scratch, unaligned buffers and aliasing" {
