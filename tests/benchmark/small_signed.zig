@@ -239,16 +239,17 @@ const Row = struct {
 fn measure(op: Op, pool: Pool, group_id: usize) !Row {
     const gname = try groupName(op, group_id);
     const count: usize = if (pool == .many) 256 else 1;
-    const repeats: usize = if (pool == .many) 2048 else 262144;
+    const warmup_repeats: usize = if (pool == .many) 8 else 2048;
+    const repeats: usize = if (pool == .many) 4096 else 524288;
     var f = try Fixture.init(std.heap.c_allocator, op, group_id, count);
     defer f.deinit();
 
     // Warmup + sanity verify
     f.poison(true);
-    _ = try f.runBatch(true, 4);
+    _ = try f.runBatch(true, warmup_repeats);
     try f.verify(true);
     f.poison(false);
-    _ = try f.runBatch(false, 4);
+    _ = try f.runBatch(false, warmup_repeats);
     try f.verify(false);
 
     const total_calls = count * repeats;
@@ -348,17 +349,20 @@ test "small-signed: all ops, groups, promoted i128 products, and poison controls
     for (std.enums.values(Op)) |op| {
         const max_g: usize = if (op == .mul_promoted) 4 else 7;
         for (1..max_g + 1) |gid| {
-            var f = try Fixture.init(std.testing.allocator, op, gid, 16);
-            defer f.deinit();
-            for ([_]bool{ true, false }) |is_blip| {
-                f.poison(is_blip);
-                try std.testing.expectError(error.IncorrectWork, f.verify(is_blip));
-                if (is_blip) {
-                    _ = try f.runBatch(true, 2);
-                } else {
-                    _ = try f.runBatch(false, 2);
+            for ([_]usize{ 1, 16 }) |cnt| {
+                var f = try Fixture.init(std.testing.allocator, op, gid, cnt);
+                defer f.deinit();
+                const reps: usize = if (cnt == 1) 512 else 2;
+                for ([_]bool{ true, false }) |is_blip| {
+                    f.poison(is_blip);
+                    try std.testing.expectError(error.IncorrectWork, f.verify(is_blip));
+                    if (is_blip) {
+                        _ = try f.runBatch(true, reps);
+                    } else {
+                        _ = try f.runBatch(false, reps);
+                    }
+                    try f.verify(is_blip);
                 }
-                try f.verify(is_blip);
             }
         }
     }
