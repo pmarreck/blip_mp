@@ -1,0 +1,825 @@
+{
+  "version": 1,
+  "depth": 2,
+  "open": [],
+  "close": [
+    {
+      "value": "profiling",
+      "kind": "literal",
+      "negated": false
+    }
+  ],
+  "show": [],
+  "hide": [],
+  "annotate": [
+    {
+      "path": ".mechatron-prime/targets",
+      "description": "Exact-commit native Linux CI build and ReleaseSafe test targets"
+    },
+    {
+      "path": "BENCHMARK_RESULTS.md",
+      "description": "Historical per-run benchmark log across Apple Silicon and x86-64"
+    },
+    {
+      "path": "CODE_MINIMAP.md",
+      "description": "Per-file architecture map and symbol index for the Zig core"
+    },
+    {
+      "path": "INTENT.md",
+      "description": "Project purpose, scope and evidence required for success"
+    },
+    {
+      "path": "LICENSE",
+      "description": "MIT license and copyright notice"
+    },
+    {
+      "path": "MECHATRON_PRIME_CI.md",
+      "description": "Local Mechatron Prime Nix CI setup and badge notes"
+    },
+    {
+      "path": "PLAN.md",
+      "description": "Active milestone checklist and rated follow-up backlog"
+    },
+    {
+      "path": "README.md",
+      "description": "Project overview, GMP performance bottom line, Nix quickstart, and bp calculator guide"
+    },
+    {
+      "path": "RESULTS.md",
+      "description": "September 2026 byte-storage migration technical writeup and results"
+    },
+    {
+      "path": "SPEC.md",
+      "description": "Original BLIP-native arithmetic design hypothesis and signed encoding specification"
+    },
+    {
+      "path": "TERMINOLOGY.md",
+      "description": "BLIP arithmetic and byte-storage terminology"
+    },
+    {
+      "path": "bm",
+      "description": "Benchmark runner for verified performance-profile suites and side-by-side GMP sweeps"
+    },
+    {
+      "path": "build",
+      "description": "Convenience Nix build wrapper supporting --debug builds"
+    },
+    {
+      "path": "build.zig",
+      "description": "Zig build graph for the library, C FFI, bp CLI, unit tests, and benchmark probes"
+    },
+    {
+      "path": "build.zig.zon",
+      "description": "Zig package manifest and metadata"
+    },
+    {
+      "path": "cli",
+      "description": "RPN exact-decimal calculator source dogfooding the C FFI"
+    },
+    {
+      "path": "cli/bp.c",
+      "description": "Forth-style RPN exact decimal calculator (bp) linked against blip_mp C ABI"
+    },
+    {
+      "path": "docs",
+      "description": "Published GitHub Pages artifacts, audit reports, and historical benchmark evidence"
+    },
+    {
+      "path": "docs/BLIP_ALGORITHM_TYPES.md",
+      "description": "Sibling BLIP sentinel and contextual integer type investigation"
+    },
+    {
+      "path": "docs/OPTIMIZATION_RESEARCH.md",
+      "description": "Primary-source algorithm research and testable BLIP optimization proposals"
+    },
+    {
+      "path": "docs/PLAN_LOG.md",
+      "description": "Retired completed plan items"
+    },
+    {
+      "path": "docs/README.html",
+      "description": "Published self-contained interactive demo served by GitHub Pages"
+    },
+    {
+      "path": "docs/REPRESENTATION.md",
+      "description": "Storage contract and verification for byte arithmetic and BLIP residues"
+    },
+    {
+      "path": "docs/benchmarks/2026-05-results.md",
+      "description": "Preserved historical May results, superseded for the current implementation"
+    },
+    {
+      "path": "docs/benchmarks/2026-09-27-after.txt",
+      "description": "Three-run ReleaseFast results after BLIP residue migration"
+    },
+    {
+      "path": "docs/benchmarks/2026-09-27-before.txt",
+      "description": "Three-run ReleaseFast baseline before arithmetic storage migration"
+    },
+    {
+      "path": "docs/benchmarks/2026-09-27-comparison.tsv",
+      "description": "Complete before-after operation medians with unmeasured GMP buckets marked NA"
+    },
+    {
+      "path": "docs/benchmarks/2026-09-27-fft-process-times.json",
+      "description": "Hyperfine CPU and wall times for FFT benchmark before and after"
+    },
+    {
+      "path": "docs/benchmarks/2026-09-27-fft-process-times.txt",
+      "description": "Human-readable hyperfine FFT process timing output"
+    },
+    {
+      "path": "docs/benchmarks/2026-09-27-fft.txt",
+      "description": "Three alternating runs of original and BLIP-encoded FFT primitives"
+    },
+    {
+      "path": "docs/benchmarks/2026-09-27-process-times.json",
+      "description": "Hyperfine CPU and wall times for complete benchmark before and after"
+    },
+    {
+      "path": "docs/benchmarks/2026-09-27-process-times.txt",
+      "description": "Human-readable hyperfine full benchmark output"
+    },
+    {
+      "path": "docs/benchmarks/goldilocks/README.md",
+      "description": "Paired/fused Goldilocks experiment and correctness evidence"
+    },
+    {
+      "path": "docs/benchmarks/goldilocks/TRUNCATED.md",
+      "description": "Truncated Goldilocks recurrence, independent controls and measurements"
+    },
+    {
+      "path": "docs/benchmarks/goldilocks/centered-fast-summary.json",
+      "description": "Common-header centered Goldilocks ratios against both controls and cohort verdicts"
+    },
+    {
+      "path": "docs/benchmarks/goldilocks/centered-summary.json",
+      "description": "Paired centered-versus-positive Goldilocks timing ratios and verdicts"
+    },
+    {
+      "path": "docs/benchmarks/goldilocks/crossover-summary.json",
+      "description": "Paired Goldilocks Toom and GMP timings with all-attempt process ratios"
+    },
+    {
+      "path": "docs/benchmarks/goldilocks/hybrid-boundary-summary.jsonl",
+      "description": "Paired fused-subtree occupancy crossover measurements and cohort verdicts"
+    },
+    {
+      "path": "docs/benchmarks/goldilocks/hybrid-summary.jsonl",
+      "description": "Fused-subtree versus full and recursive transform observations"
+    },
+    {
+      "path": "docs/benchmarks/goldilocks/layout-summary.jsonl",
+      "description": "Paired Goldilocks layout CPU and wall timing summaries"
+    },
+    {
+      "path": "docs/benchmarks/goldilocks/truncated-summary.jsonl",
+      "description": "Truncated versus full transform CPU and wall timing summaries"
+    },
+    {
+      "path": "docs/benchmarks/resident/resident-audit-summary.json",
+      "description": "Sanitized cd7de1b 1-core CPU medians and 5-process spreads powering the demo charts"
+    },
+    {
+      "path": "docs/benchmarks/resident/resident-summary.json",
+      "description": "Sanitized de80dec 1-core and 12-core resident mul/div benchmark summary"
+    },
+    {
+      "path": "docs/benchmarks/resident/resident-wins-summary.json",
+      "description": "Sanitized bfc3082 invMod and portable C GMP benchmark summary"
+    },
+    {
+      "path": "docs/benchmarks/shifted-residues",
+      "description": "Shifted-residue benchmark samples, validation and measured conclusions"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware",
+      "description": "Storage-aware FFT ablation samples and analysis"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/DISPATCH_ISOLATION.md",
+      "description": "Reciprocal call-boundary experiments and signed-representation costs"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/MONTGOMERY.md",
+      "description": "Exact truncated Montgomery carry bounds and scalar cost comparison"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/RESEARCH.md",
+      "description": "Recursive Toom and blocked multiplication results and correctness findings"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/crossover-summary.jsonl",
+      "description": "Selected-process crossover and allocation observations with cohort verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-boundary-summary.json",
+      "description": "Division baseline ratios at small, odd and recursive dispatch boundaries"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-bounded-competitors-summary.json",
+      "description": "Matched public BLIP, selected magnitude kernel and GMP refresh after quotient-gap selection"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-carry-summary.json",
+      "description": "Paired carried-remainder B-Z ratios and full process controls"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-competitors-summary.json",
+      "description": "Matched public BLIP, Knuth, B-Z and GMP CPU ratios with cohort verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-cutoff-summary.json",
+      "description": "Paired recursive division cutoff ratios, controls and cohort verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-fallback-summary.json",
+      "description": "Paired chunk versus byte division fallback ratios and cohort verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-fixed-public-recheck-summary.json",
+      "description": "Fixed cutoff-128 signed control run initially mislabeled selected in configuration"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-gap-crossover-summary.json",
+      "description": "Neighboring even-width quotient-gap sweep with all process ratios"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-geometry-summary.json",
+      "description": "Knuth and selected B-Z ratios across independent dividend gaps"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-guarded-competitors-summary.json",
+      "description": "Direct public and experimental guarded BLIP division ratios against GMP"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-guarded-signed-summary.json",
+      "description": "Guarded versus fixed signed division ratios, including diagnostic processes"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-isolation-before-summary.jsonl",
+      "description": "Frozen reciprocal/public reference ratios including diagnostic attempts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-isolation-summary.jsonl",
+      "description": "Isolated and thin dispatch CPU comparisons with public and GMP controls"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-leading-summary.json",
+      "description": "Paired signed B-Z leading-block ratios, controls and timing verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-padding-shape-summary.json",
+      "description": "Padding crossover ratios by odd recursive leaf and relative quotient gap"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-padding-summary.json",
+      "description": "Byte-padding CPU ratios with all process means and inconclusive cohorts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-paired-summary.json",
+      "description": "Identical-input Burnikel-Ziegler versus Knuth baseline ratios and verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-public-summary.json",
+      "description": "Paired signed division CPU ratios across three operand geometries"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-selected-competitors-summary.json",
+      "description": "Matched current division kernel and GMP ratios with complete process evidence"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-selected-public-summary.json",
+      "description": "Corrected selected signed B-Z versus public division across five geometries"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-short-public-summary.json",
+      "description": "Short-quotient candidate versus public division ratios across five geometries"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-short-summary.json",
+      "description": "Short-quotient fallback versus fixed B-Z ratios and timing verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-single-dispatch-initial-summary.json",
+      "description": "Initial public reciprocal dispatch measurements, including unselected-divisor regressions"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-single-inline-summary.json",
+      "description": "Public wrapper inlining results, including short-dividend regressions"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-single-reciprocal-summary.json",
+      "description": "Reciprocal versus fixed small-divisor ratios, including short-input regressions"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-single-selected-inline-summary.json",
+      "description": "Selected-only inlining measurements and rejected short-input regressions"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-single-signed-summary.json",
+      "description": "Signed reciprocal versus public BLIP and GMP with all process ratios"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-single-variable-summary.json",
+      "description": "Variable small-divisor byte kernel versus GMP with all-process CPU ratios"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/division-wide-quotient-summary.json",
+      "description": "Paired wider quotient fallback results and neighboring-width regressions"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/inverse-paired-summary.json",
+      "description": "Exact-width recursive versus wider-window inverse CPU ratios and verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/paired-tail-summary.jsonl",
+      "description": "Paired final-block timing components and process ratios"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/powm-baseline-summary.json",
+      "description": "Verified powm baseline process means and cohort verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/powm-boundary-summary.json",
+      "description": "Paired small-width Montgomery timings, process ratios and verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/powm-paired-summary.json",
+      "description": "Paired public exponentiation component timings and symmetric-to-general ratios"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/powm-square-summary.json",
+      "description": "Separate-process symmetric Montgomery squaring experiment and cohort verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/short-tail-summary.jsonl",
+      "description": "Selected unpaired short-tail measurements and verdicts"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/test-evidence.txt",
+      "description": "Recorded red and green boundary tests"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/tuned-full-summary.jsonl",
+      "description": "Full API comparison exposing and resolving recursive crossover regression"
+    },
+    {
+      "path": "docs/benchmarks/storage-aware/tuned-summary.jsonl",
+      "description": "Retained recursion and blocked-product CPU/wall medians and ranges"
+    },
+    {
+      "path": "docs/index.html",
+      "description": "GitHub Pages root copy identical to docs/README.html"
+    },
+    {
+      "path": "docs/plan_context/legacy-roadmap.md",
+      "description": "Preserved roadmap decisions, experiments and unresolved tasks"
+    },
+    {
+      "path": "docs/plan_context/performance-follow-up.md",
+      "description": "Measurement gaps and reconciled benchmark follow-up scope"
+    },
+    {
+      "path": "docs/plan_context/resident-arithmetic.md",
+      "description": "Verified December 2026 resident, wire-adapter, invMod, and small-i64 audit record"
+    },
+    {
+      "path": "docs/plan_context/roadmap-reconciliation.md",
+      "description": "Current dispositions and evidence for unchecked historical roadmap tasks"
+    },
+    {
+      "path": "docs/preview.png",
+      "description": "OpenGraph social preview card rendered from preview SVG"
+    },
+    {
+      "path": "flake.lock",
+      "description": "Pinned Nixpkgs, Zig 0.16.0, and performance-profiling dependency lockfile"
+    },
+    {
+      "path": "flake.nix",
+      "description": "Canonical Nix flake defining builds, probes, demo site, and all 16 CI check targets"
+    },
+    {
+      "path": "include",
+      "description": "Public C FFI header directory for downstream language bindings"
+    },
+    {
+      "path": "include/blip_mp.h",
+      "description": "Public C ABI header exposing Mp and Fp arbitrary-precision operations"
+    },
+    {
+      "path": "nix",
+      "description": "Modular Nix derivation builders for source filtering and benchmark probes"
+    },
+    {
+      "path": "nix/resident.nix",
+      "description": "Nix builder and smoke test for the verified resident and wire-interchange probe"
+    },
+    {
+      "path": "nix/small_signed.nix",
+      "description": "Nix builder and smoke test for the signed i64 vs promoted i128 probe"
+    },
+    {
+      "path": "nix/source-files.nix",
+      "description": "Nix compilation source set excluding reports and root configuration"
+    },
+    {
+      "path": "profiling",
+      "description": "Shared performance-profile JSON cohort configs for verified CPU-time campaigns"
+    },
+    {
+      "path": "profiling/profiling-centered.json",
+      "description": "Paired positive and centered signed-BLIP Goldilocks product measurements"
+    },
+    {
+      "path": "profiling/profiling-division.json",
+      "description": "Verified division workloads with separate 1/12 CPU cohorts"
+    },
+    {
+      "path": "profiling/profiling-goldilocks.json",
+      "description": "Paired Goldilocks product and transform-pass timing cohorts"
+    },
+    {
+      "path": "profiling/profiling-hybrid.json",
+      "description": "Fused, recursive truncated and fused-subtree product comparison cohorts"
+    },
+    {
+      "path": "profiling/profiling-inverse.json",
+      "description": "Inverse algorithm measurements for 1/12 CPU cohorts"
+    },
+    {
+      "path": "profiling/profiling-multiplication.json",
+      "description": "Asymmetric multiplication boundary, ratio and allocation measurement cohorts"
+    },
+    {
+      "path": "profiling/profiling-powm.json",
+      "description": "Single- and twelve-CPU verified modular exponentiation cohorts"
+    },
+    {
+      "path": "profiling/profiling-resident-audit.json",
+      "description": "December 2026 audit cohorts: mul, off-grid edges, div, inv, and 1024-pair inv_fresh"
+    },
+    {
+      "path": "profiling/profiling-resident-inv.json",
+      "description": "Verified 1-core resident and wire modular inverse cohorts against assembly GMP"
+    },
+    {
+      "path": "profiling/profiling-resident-noasm.json",
+      "description": "Verified 1-core mul, div, and inv cohorts against portable C GMP (--disable-assembly)"
+    },
+    {
+      "path": "profiling/profiling-resident.json",
+      "description": "Verified 1/12-core native and BLIP wire mul/div cohorts against assembly GMP"
+    },
+    {
+      "path": "profiling/profiling-small-signed.json",
+      "description": "Verified 1-core small signed i64 add/sub/mul and promoted i128 product cohorts"
+    },
+    {
+      "path": "profiling/profiling-truncated.json",
+      "description": "Paired truncated Goldilocks product cohorts across padding boundaries"
+    },
+    {
+      "path": "profiling/profiling.json",
+      "description": "Shared performance engine cases for immediate-add fixtures and CPU cohorts"
+    },
+    {
+      "path": "src",
+      "description": "Pure-Zig arbitrary-precision core operating directly on canonical BLIP byte payloads"
+    },
+    {
+      "path": "src/bignum.zig",
+      "description": "Primary Mp arbitrary-precision integer type with inline small-int fast paths and tier3 dispatch"
+    },
+    {
+      "path": "src/bitwise.zig",
+      "description": "Two-complement bitwise operations (and, or, xor, not, shifts, bit tests) on BLIP bytes"
+    },
+    {
+      "path": "src/blip_mp.zig",
+      "description": "Public Zig library root exporting Mp, Fp, encoding, tier3, and number-theory modules"
+    },
+    {
+      "path": "src/c_api.zig",
+      "description": "Exported C ABI bindings bridging Zig Mp and Fp types to include/blip_mp.h"
+    },
+    {
+      "path": "src/chunks.zig",
+      "description": "Unaligned scalar access to LE magnitude byte buffers"
+    },
+    {
+      "path": "src/combinatorial.zig",
+      "description": "Factorial, binomial coefficients, and Fibonacci sequences"
+    },
+    {
+      "path": "src/div_fast.zig",
+      "description": "Register-resident Moller-Granlund reciprocal division (u128, u256, 3-by-2, Knuth inner step)"
+    },
+    {
+      "path": "src/encoding.zig",
+      "description": "Canonical signed two-complement BLIP header and payload codec"
+    },
+    {
+      "path": "src/fft.zig",
+      "description": "4-wide SIMD ShiftedGold 24-bit Goldilocks NTT plus single-prime and CRT FFT backends"
+    },
+    {
+      "path": "src/fft_residue.zig",
+      "description": "Canonical BLIP residues in fixed-capacity FFT byte slots"
+    },
+    {
+      "path": "src/fft_test_support.zig",
+      "description": "Test-only numerical fixtures for encoded FFT storage"
+    },
+    {
+      "path": "src/fp.zig",
+      "description": "Exact finite binary/decimal fixed-point type backing the bp calculator"
+    },
+    {
+      "path": "src/gcd.zig",
+      "description": "Greatest common divisor, extended Euclidean algorithm, and LCM implementations"
+    },
+    {
+      "path": "src/inv_fast.zig",
+      "description": "Register-resident u128 and 124-bit-window byte-buffer Lehmer modular inverse"
+    },
+    {
+      "path": "src/mont_fast.zig",
+      "description": "4-row Montgomery REDC, symmetric squaring, fast R^2 mod m, and single-slab powm"
+    },
+    {
+      "path": "src/mul_basecase.zig",
+      "description": "4-row sliding-window addmul_4 schoolbook and word-granular unaligned byte multiply/carry helpers"
+    },
+    {
+      "path": "src/mul_dispatch.zig",
+      "description": "Multiplication strategy selector plus padded and blocked Karatsuba/Toom-3 adapters"
+    },
+    {
+      "path": "src/primes.zig",
+      "description": "Deterministic Miller-Rabin primality testing and next-prime search"
+    },
+    {
+      "path": "src/random_mp.zig",
+      "description": "Uniform bounded random Mp integer generation"
+    },
+    {
+      "path": "src/roots.zig",
+      "description": "Integer square root and exact nth-root Newton algorithms"
+    },
+    {
+      "path": "src/scan.zig",
+      "description": "Bit-length, trailing-zero, and popcount scans over BLIP payloads"
+    },
+    {
+      "path": "src/sign.zig",
+      "description": "Sign queries, negation, absolute value, and magnitude comparison helpers"
+    },
+    {
+      "path": "src/storage_audit.zig",
+      "description": "AST storage guard and classifier tests"
+    },
+    {
+      "path": "src/string_io.zig",
+      "description": "Arbitrary-base decimal/hex string parsing and formatting for Mp"
+    },
+    {
+      "path": "src/symbols.zig",
+      "description": "Jacobi, Legendre, and Kronecker quadratic reciprocity symbols"
+    },
+    {
+      "path": "src/test_helpers.zig",
+      "description": "Shared test fixtures and oracle helpers for Zig unit tests"
+    },
+    {
+      "path": "src/tier3.zig",
+      "description": "Heap byte-direct arbitrary-precision kernels: add/sub, Karatsuba, Toom-3, Knuth, Burnikel-Ziegler"
+    },
+    {
+      "path": "test",
+      "description": "Complete local verification entry point running all required Nix check derivations"
+    },
+    {
+      "path": "tests",
+      "description": "Cross-validation suites, CLI smoke tests, and GMP-verified benchmark probes"
+    },
+    {
+      "path": "tests/benchmark",
+      "description": "Independent CLOCK_PROCESS_CPUTIME_ID benchmark probes and GMP reference harnesses"
+    },
+    {
+      "path": "tests/benchmark/blip_mp_bench.zig",
+      "description": "Legacy multi-operation sweep benchmark for blip_mp"
+    },
+    {
+      "path": "tests/benchmark/division.zig",
+      "description": "Historical division fixtures, GMP quotient/remainder oracle and CPU/wall probe"
+    },
+    {
+      "path": "tests/benchmark/division_competitors.zig",
+      "description": "Matched public BLIP, division kernel and GMP comparisons"
+    },
+    {
+      "path": "tests/benchmark/division_crossover.zig",
+      "description": "Identical-input division comparison controls and bounded workload parser"
+    },
+    {
+      "path": "tests/benchmark/division_geometry.zig",
+      "description": "Verified Knuth versus selected B-Z crossover across dividend length gaps"
+    },
+    {
+      "path": "tests/benchmark/division_public.zig",
+      "description": "Paired signed BLIP division across divisor widths and quotient geometries"
+    },
+    {
+      "path": "tests/benchmark/division_single.zig",
+      "description": "Identical variable-divisor byte division and GMP probe with full-result controls"
+    },
+    {
+      "path": "tests/benchmark/division_single_signed.zig",
+      "description": "Signed small-divisor GMP fixtures, alias and allocation-failure controls"
+    },
+    {
+      "path": "tests/benchmark/gmp.zig",
+      "description": "GMP C ABI declarations and byte-product oracle for tests and benchmarks"
+    },
+    {
+      "path": "tests/benchmark/gmp_bench.c",
+      "description": "Legacy multi-operation sweep comparator for GMP"
+    },
+    {
+      "path": "tests/benchmark/goldilocks.zig",
+      "description": "Verified contemporaneous Goldilocks layout measurement adapter"
+    },
+    {
+      "path": "tests/benchmark/immediate_add.zig",
+      "description": "Verified immediate-add workload, CPU/wall probe and independent sum checks"
+    },
+    {
+      "path": "tests/benchmark/inverse.zig",
+      "description": "Historical inverse fixtures, GMP oracle and optimized CPU/wall probe"
+    },
+    {
+      "path": "tests/benchmark/inverse_paired.zig",
+      "description": "Paired exact-width inverse fixtures and HGCD timing comparison"
+    },
+    {
+      "path": "tests/benchmark/linux_counters.zig",
+      "description": "Checked Linux grouped cycle/instruction counters and lifecycle tests"
+    },
+    {
+      "path": "tests/benchmark/multiplication.zig",
+      "description": "GMP-verified blocked and schoolbook multiplication with cold/warm allocation controls"
+    },
+    {
+      "path": "tests/benchmark/powm.zig",
+      "description": "Verified retained-workload modular exponentiation timing and controls"
+    },
+    {
+      "path": "tests/benchmark/resident.zig",
+      "description": "Paired resident, mpz_import/export, and __gmpz_limbs_* wire probe for mul/div/inv"
+    },
+    {
+      "path": "tests/benchmark/resident_gmp.c",
+      "description": "Native C caller control and GMP limb-ABI compatibility check for resident.zig"
+    },
+    {
+      "path": "tests/benchmark/shifted_residues.zig",
+      "description": "Interleaved comparison of three canonical BLIP residue representations"
+    },
+    {
+      "path": "tests/benchmark/small_signed.zig",
+      "description": "Checked small signed i64 add/sub/mul and promoted i128 benchmark against GMP"
+    },
+    {
+      "path": "tests/benchmark/storage_aware.zig",
+      "description": "Seeded full-product FFT and Toom CPU/wall comparisons"
+    },
+    {
+      "path": "tests/cli",
+      "description": "C ABI smoke test, bp CLI test suite, and parallel Zig test runner"
+    },
+    {
+      "path": "tests/cli/bp_smoke.sh",
+      "description": "End-to-end smoke suite for the bp RPN exact decimal calculator"
+    },
+    {
+      "path": "tests/cli/c_smoke.c",
+      "description": "Defensive C FFI smoke test exercising all exported Mp and Fp functions"
+    },
+    {
+      "path": "tests/cli/run-zig-tests",
+      "description": "Parallel multi-process Zig test runner enforcing strict failure/leak handling"
+    },
+    {
+      "path": "tests/cli/zig-test-protocol",
+      "description": "Zig 0.16 parallel test protocol and complete-result validation"
+    },
+    {
+      "path": "tests/fixtures/zig-runner/crash.zig",
+      "description": "Independent Zig test-runner crash control"
+    },
+    {
+      "path": "tests/fixtures/zig-runner/empty.zig",
+      "description": "Independent Zig test-runner empty control"
+    },
+    {
+      "path": "tests/fixtures/zig-runner/fail.zig",
+      "description": "Independent Zig test-runner fail control"
+    },
+    {
+      "path": "tests/fixtures/zig-runner/leak.zig",
+      "description": "Independent Zig test-runner leak control"
+    },
+    {
+      "path": "tests/fixtures/zig-runner/log.zig",
+      "description": "Independent Zig test-runner log control"
+    },
+    {
+      "path": "tests/fixtures/zig-runner/pass.zig",
+      "description": "Independent Zig test-runner pass control"
+    },
+    {
+      "path": "tests/fixtures/zig-runner/skip.zig",
+      "description": "Independent Zig test-runner skip control"
+    },
+    {
+      "path": "tests/support/zig_test_protocol.lua",
+      "description": "Zig 0.16 parallel test protocol and complete-result validation"
+    },
+    {
+      "path": "tests/unit/zig_test_protocol.lua",
+      "description": "Zig 0.16 parallel test protocol and complete-result validation"
+    },
+    {
+      "path": "web",
+      "description": "Elm + Zig WebAssembly source and Nix build for the interactive GitHub Pages demo"
+    },
+    {
+      "path": "web/README.html",
+      "description": "HTML template for the interactive demo, headline win cards, and audit notes"
+    },
+    {
+      "path": "web/art.mjs",
+      "description": "Inline SVG logo and hero BLIP byte-layout diagram generator"
+    },
+    {
+      "path": "web/browser.cjs",
+      "description": "Playwright suite testing tabs, win cards, deep links, calculator, and responsive widths"
+    },
+    {
+      "path": "web/browser.nix",
+      "description": "Nix check running headless Chromium Playwright assertions against built pages"
+    },
+    {
+      "path": "web/build.mjs",
+      "description": "Static site compiler embedding Elm, Wasm, CSS, and cd7de1b audit JSON into HTML"
+    },
+    {
+      "path": "web/checks.nix",
+      "description": "Nix check running elm-format, elm-test-rs, and elm-review offline"
+    },
+    {
+      "path": "web/demo.zig",
+      "description": "Zig WebAssembly export layer compiling signed byte arithmetic kernels for the browser"
+    },
+    {
+      "path": "web/engine.mjs",
+      "description": "Browser decimal-to-BLIP bridge invoking the inline WebAssembly arithmetic kernels"
+    },
+    {
+      "path": "web/site.nix",
+      "description": "Nix derivation assembling the self-contained GitHub Pages bundle and preview PNG"
+    },
+    {
+      "path": "web/src",
+      "description": "Elm frontend source modules for benchmark charts and calculator UI"
+    },
+    {
+      "path": "web/src/Benchmark.elm",
+      "description": "Interactive log/linear SVG chart, 5-process spreads, and +/-3% tie-band readout"
+    },
+    {
+      "path": "web/src/Main.elm",
+      "description": "Elm application entry point wiring benchmark routing and Wasm calculator ports"
+    },
+    {
+      "path": "web/style.css",
+      "description": "Responsive stylesheet (320px through 3440px) with Berkeley Mono typography"
+    },
+    {
+      "path": "web/tests",
+      "description": "Elm unit test suite for benchmark decoding and deep-link routing"
+    },
+    {
+      "path": "web/tests/Tests.elm",
+      "description": "Elm unit tests verifying deep links, defaults, and required spread fields"
+    },
+    {
+      "path": "web/wasm.nix",
+      "description": "Nix derivation compiling web/demo.zig to standalone wasm32-freestanding binary"
+    }
+  ],
+  "passthrough": []
+}
