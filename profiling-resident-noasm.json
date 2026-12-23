@@ -1,0 +1,117 @@
+{
+  "schema": "performance-project/v1",
+  "project": "blip_mp",
+  "history_url": "file:///var/lib/performance-profiling",
+  "identity": {
+    "runtime": "Zig-0.16.0/GMP-6.3.0-noasm",
+    "build_mode": "ReleaseFast",
+    "concurrency": 1
+  },
+  "cases": [
+    {
+      "name": "resident_mul_noasm_1core",
+      "definition": "resident-mul-v1",
+      "cores": 1,
+      "processes": 5,
+      "mode": "bm",
+      "metric": "cpu_ns",
+      "comparison": "absolute",
+      "command": [
+        "blip-mp-resident",
+        "mul",
+        "{sizes}"
+      ],
+      "sizes": [
+        8,
+        16,
+        32,
+        64,
+        128,
+        256,
+        512,
+        1024,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768,
+        65536,
+        131072
+      ],
+      "bounds": [
+        0.1,
+        10000000000
+      ],
+      "policy": {
+        "max_cv": 0.1
+      }
+    },
+    {
+      "name": "resident_div_noasm_1core",
+      "definition": "resident-div-v1",
+      "cores": 1,
+      "processes": 5,
+      "mode": "bm",
+      "metric": "cpu_ns",
+      "comparison": "absolute",
+      "command": [
+        "blip-mp-resident",
+        "div",
+        "{sizes}"
+      ],
+      "sizes": [
+        8,
+        16,
+        32,
+        64,
+        128,
+        256,
+        512,
+        1024,
+        2048,
+        4096,
+        8192,
+        16384
+      ],
+      "bounds": [
+        0.1,
+        10000000000
+      ],
+      "policy": {
+        "max_cv": 0.1
+      }
+    },
+    {
+      "name": "resident_inv_noasm_1core",
+      "definition": "resident-inv-v1",
+      "cores": 1,
+      "processes": 5,
+      "mode": "bm",
+      "metric": "cpu_ns",
+      "comparison": "absolute",
+      "command": [
+        "blip-mp-resident",
+        "inv",
+        "{sizes}"
+      ],
+      "sizes": [
+        16,
+        24,
+        32,
+        48,
+        64,
+        96,
+        128,
+        192,
+        256
+      ],
+      "bounds": [
+        0.1,
+        10000000000
+      ],
+      "policy": {
+        "max_cv": 0.1
+      }
+    }
+  ]
+}
