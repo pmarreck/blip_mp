@@ -92,6 +92,7 @@
 				};
 
 				packages.resident-probe = import ./nix/resident.nix { inherit pkgs zig; };
+				packages.resident-probe-noasm = import ./nix/resident.nix { inherit pkgs zig; gmp = gmp-noasm; name = "blip-mp-resident-probe-noasm"; };
 				packages.profile = performance-profiling.packages.${system}.default;
 				packages.demo-app = import ./web { inherit pkgs; };
 				packages.pages = import ./web/site.nix { inherit pkgs; app = self.packages.${system}.demo-app; wasm = self.packages.${system}.demo-wasm; };

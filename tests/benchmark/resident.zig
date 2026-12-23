@@ -5,9 +5,12 @@ const Mp = blip.Mp;
 const gmp = @import("gmp.zig");
 const now = @import("immediate_add.zig").now;
 
+const Op = enum(c_int) { div = 0, mul = 1, inv = 2 };
+
 test "resident: each mode computes and validates its own outputs including zero remainders" {
-    for ([_]bool{ false, true }) |mul| for ([_]usize{ 8, 16, 128 }) |n| {
-        var f = try Fixture.init(std.testing.allocator, n, mul, 8);
+    for ([_]Op{ .div, .mul, .inv }) |op| for ([_]usize{ 8, 16, 128 }) |n| {
+        if (op == .inv and n == 8) continue;
+        var f = try Fixture.init(std.testing.allocator, n, op, 8);
         defer f.deinit();
         for (methods) |method| {
             f.poison();
@@ -42,7 +45,7 @@ test "resident: conversion handles zero, immediate, sign padding and long header
 const Method = enum { blip_native, gmp_native, gmp_zig, blip_transfer, gmp_transfer, blip_wire, gmp_wire };
 const methods = std.enums.values(Method);
 const Args = extern struct { out: *gmp.Z, rem: *gmp.Z, a: *const gmp.Z, b: *const gmp.Z };
-extern fn resident_gmp(args: [*]const Args, count: usize, repeats: usize, multiply: c_int) i64;
+extern fn resident_gmp(args: [*]const Args, count: usize, repeats: usize, op: c_int) i64;
 
 // Only trusted canonical nonnegative BLIP values enter this benchmark.
 // @big_o {"function":"importBlip","id":"load","n":"encoded bytes","work":"bytes imported","model":"O(n)"}
@@ -50,19 +53,16 @@ fn importBlip(z: *gmp.Z, bytes: []const u8) !void {
     const p = try blip.tier3.payloadOf(bytes);
     if (p.len == 0 or p[p.len - 1] >= 128) return error.InvalidInput;
     const n = p.len - @as(usize, @intFromBool(p[p.len - 1] == 0));
-    // All measured input widths are multiples of eight. Use GMP's native
-    // word-sized import where possible without changing the byte order.
     const word: usize = if (n % 8 == 0) 8 else 1;
     gmp.__gmpz_import(z, n / word, -1, word, -1, 0, p.ptr);
 }
 
 // @big_o {"function":"exportBlip","id":"store","n":"output bytes","work":"bytes exported","model":"O(n)"}
 fn exportBlip(z: *const gmp.Z, buf: []u8) ![]const u8 {
-    // Reserve header space before the result so it need not be shifted.
     const p = buf[16..];
     var n: usize = 0;
     _ = gmp.__gmpz_export(p.ptr, &n, -1, 8, -1, 0, z);
-    n *= 8; // mpz_export counts words, while BLIP lengths count bytes.
+    n *= 8;
     if (n == 0) {
         p[0] = 0;
         return p[0..1];
@@ -110,27 +110,34 @@ const Item = struct {
         try it.b.setBytes(it.input.b.bytes());
     }
 
-    fn apply(it: *Item, comptime method: Method, mul: bool) !void {
+    fn apply(it: *Item, comptime method: Method, op: Op) !void {
+        const has_rem = (op == .div);
         switch (method) {
             .blip_native, .blip_transfer, .blip_wire => {
                 if (method != .blip_native) try it.loadBlip();
                 if (method != .blip_transfer) {
-                    if (mul) try it.q.mul(&it.a, &it.b) else try Mp.divMod(&it.q, &it.r, &it.a, &it.b);
+                    switch (op) {
+                        .mul => try it.q.mul(&it.a, &it.b),
+                        .div => try Mp.divMod(&it.q, &it.r, &it.a, &it.b),
+                        .inv => _ = try Mp.invMod(&it.q, &it.a, &it.b),
+                    }
                 }
                 if (method != .blip_native) {
                     it.wire_q = if (method == .blip_transfer) it.input.mq.bytes() else it.q.bytes();
-                    if (!mul) it.wire_r = if (method == .blip_transfer) it.input.mr.bytes() else it.r.bytes();
+                    if (has_rem) it.wire_r = if (method == .blip_transfer) it.input.mr.bytes() else it.r.bytes();
                 }
             },
             .gmp_transfer, .gmp_wire => {
                 try it.loadGmp();
                 if (method != .gmp_transfer) {
-                    if (mul) gmp.__gmpz_mul(&it.gq, &it.ga, &it.gb) else gmp.__gmpz_tdiv_qr(&it.gq, &it.gr, &it.ga, &it.gb);
+                    switch (op) {
+                        .mul => gmp.__gmpz_mul(&it.gq, &it.ga, &it.gb),
+                        .div => gmp.__gmpz_tdiv_qr(&it.gq, &it.gr, &it.ga, &it.gb),
+                        .inv => _ = gmp.__gmpz_invert(&it.gq, &it.ga, &it.gb),
+                    }
                 }
-                {
-                    it.wire_q = try exportBlip(if (method == .gmp_transfer) &it.input.gq else &it.gq, it.buf_q);
-                    if (!mul) it.wire_r = try exportBlip(if (method == .gmp_transfer) &it.input.gr else &it.gr, it.buf_r);
-                }
+                it.wire_q = try exportBlip(if (method == .gmp_transfer) &it.input.gq else &it.gq, it.buf_q);
+                if (has_rem) it.wire_r = try exportBlip(if (method == .gmp_transfer) &it.input.gr else &it.gr, it.buf_r);
             },
             .gmp_native, .gmp_zig => unreachable,
         }
@@ -138,14 +145,63 @@ const Item = struct {
     }
 };
 
+fn initCoprimeInvCase(allocator: std.mem.Allocator, n: usize, index: usize, c: *Case, scratch: []u8) !void {
+    // Generate odd modulus m (b) with MSB set and a < m coprime to m.
+    var rng = std.Random.DefaultPrng.init(0x1470_90D5 +% @as(u64, n) *% 257 +% @as(u64, index));
+    const m_buf = try allocator.alloc(u8, n + 1);
+    defer allocator.free(m_buf);
+    const a_buf = try allocator.alloc(u8, n + 1);
+    defer allocator.free(a_buf);
+    const enc = try allocator.alloc(u8, n + 20);
+    defer allocator.free(enc);
+
+    rng.random().bytes(m_buf[0..n]);
+    m_buf[0] |= 1;
+    m_buf[n - 1] |= 0x80;
+    m_buf[n] = 0;
+
+    rng.random().bytes(a_buf[0..n]);
+    a_buf[n - 1] &= 0x7F;
+    if (a_buf[0] == 0) a_buf[0] = 3;
+
+    gmp.__gmpz_import(&c.gb, n, -1, 1, -1, 0, m_buf.ptr);
+    var attempts: usize = 0;
+    while (true) : (attempts += 1) {
+        gmp.__gmpz_import(&c.ga, n, -1, 1, -1, 0, a_buf.ptr);
+        if (gmp.__gmpz_invert(&c.gq, &c.ga, &c.gb) != 0) break;
+        // Increment a_buf by 1 (wrapping low byte) until coprime.
+        var k: usize = 0;
+        while (k < n) : (k += 1) {
+            a_buf[k] +%= 1;
+            if (a_buf[k] != 0) break;
+        }
+        if (attempts > 1000) return error.IncorrectWork;
+    }
+
+    const m_enc = enc[0..try blip.tier3.writeBlip(m_buf[0 .. n + 1], enc)];
+    try c.b.setBytes(m_enc);
+    var a_len: usize = n;
+    while (a_len > 1 and a_buf[a_len - 1] == 0) a_len -= 1;
+    const a_pad: usize = @intFromBool(a_buf[a_len - 1] >= 128);
+    if (a_pad == 1) a_buf[a_len] = 0;
+    const a_enc = enc[0..try blip.tier3.writeBlip(a_buf[0 .. a_len + a_pad], enc)];
+    try c.a.setBytes(a_enc);
+
+    const ok = try Mp.invMod(&c.mq, &c.a, &c.b);
+    if (!ok) return error.IncorrectWork;
+    var len: usize = 0;
+    _ = gmp.__gmpz_export(scratch.ptr, &len, -1, 1, 0, 0, &c.gq);
+    if (!std.mem.eql(u8, scratch[0..len], std.mem.trimEnd(u8, c.mq.payload(), &.{0}))) return error.IncorrectWork;
+}
+
 const Fixture = struct {
     pool: std.heap.ArenaAllocator,
     items: []Item,
     args: []Args,
-    mul: bool,
+    op: Op,
 
     // @big_o {"function":"Fixture.init","id":"prepare","n":"operand bytes at fixed count","work":"reference arithmetic","model":"O(n^2)"}
-    fn init(allocator: std.mem.Allocator, n: usize, mul: bool, count: usize) !Fixture {
+    fn init(allocator: std.mem.Allocator, n: usize, op: Op, count: usize) !Fixture {
         var pool = std.heap.ArenaAllocator.init(allocator);
         errdefer pool.deinit();
         const mem = pool.allocator();
@@ -156,24 +212,26 @@ const Fixture = struct {
         for (items, args, 0..) |*it, *arg, i| {
             const buf_q = try mem.alloc(u8, 2 * n + 32);
             const buf_r = try mem.alloc(u8, n + 32);
-            it.* = .{ .input = try Case.initSized(mem, allocator, n, i, if (mul) n else 2 * n), .a = Mp.init(allocator), .b = Mp.init(allocator), .q = Mp.init(allocator), .r = Mp.init(allocator), .ga = undefined, .gb = undefined, .gq = undefined, .gr = undefined, .buf_q = buf_q, .buf_r = buf_r };
+            const a_width: usize = if (op == .div) 2 * n else n;
+            it.* = .{ .input = try Case.initSized(mem, allocator, n, i, a_width), .a = Mp.init(allocator), .b = Mp.init(allocator), .q = Mp.init(allocator), .r = Mp.init(allocator), .ga = undefined, .gb = undefined, .gq = undefined, .gr = undefined, .buf_q = buf_q, .buf_r = buf_r };
             inline for (.{ &it.ga, &it.gb, &it.gq, &it.gr }) |z| gmp.__gmpz_init(z);
             ready += 1;
+            if (op == .inv) {
+                try initCoprimeInvCase(allocator, n, i, &it.input, buf_q);
+            }
             try it.loadGmp();
             try it.loadBlip();
-            if (mul) {
+            if (op == .mul) {
                 const c = &it.input;
                 gmp.__gmpz_mul(&c.gq, &c.ga, &c.gb);
                 try c.mq.mul(&c.a, &c.b);
-                // Verify the product independently with byte-wide GMP export
-                // and the library's signed payload, before accepting it as an oracle.
                 var len: usize = 0;
                 _ = gmp.__gmpz_export(buf_q.ptr, &len, -1, 1, 0, 0, &c.gq);
                 if (!std.mem.eql(u8, buf_q[0..len], std.mem.trimEnd(u8, c.mq.payload(), &.{0}))) return error.IncorrectWork;
             }
             arg.* = .{ .a = &it.ga, .b = &it.gb, .out = &it.gq, .rem = &it.gr };
         }
-        return .{ .pool = pool, .items = items, .args = args, .mul = mul };
+        return .{ .pool = pool, .items = items, .args = args, .op = op };
     }
 
     fn deinit(f: *Fixture) void {
@@ -199,7 +257,7 @@ const Fixture = struct {
     // @big_o {"function":"Fixture.batch","id":"timed","n":"calls at fixed width","work":"public operations or conversions","model":"O(n)"}
     fn batch(f: *Fixture, method: Method, repeats: usize) !u64 {
         if (method == .gmp_native) {
-            const ns = resident_gmp(f.args.ptr, f.args.len, repeats, @intFromBool(f.mul));
+            const ns = resident_gmp(f.args.ptr, f.args.len, repeats, @intFromEnum(f.op));
             if (ns < 0) return error.ClockFailure;
             return @intCast(ns);
         }
@@ -208,11 +266,15 @@ const Fixture = struct {
             .gmp_native => unreachable,
             .gmp_zig => for (0..repeats) |_| {
                 for (f.args) |p| {
-                    if (f.mul) gmp.__gmpz_mul(p.out, p.a, p.b) else gmp.__gmpz_tdiv_qr(p.out, p.rem, p.a, p.b);
+                    switch (f.op) {
+                        .mul => gmp.__gmpz_mul(p.out, p.a, p.b),
+                        .div => gmp.__gmpz_tdiv_qr(p.out, p.rem, p.a, p.b),
+                        .inv => _ = gmp.__gmpz_invert(p.out, p.a, p.b),
+                    }
                 }
             },
             inline else => |m| for (0..repeats) |_| {
-                for (f.items) |*it| try it.apply(m, f.mul);
+                for (f.items) |*it| try it.apply(m, f.op);
             },
         }
         const t1 = try now(.PROCESS_CPUTIME_ID);
@@ -222,12 +284,13 @@ const Fixture = struct {
 
     // @big_o {"function":"Fixture.verify","id":"check","n":"output bytes","work":"comparison bytes","model":"O(n)"}
     fn verify(f: *Fixture, method: Method) !void {
+        const has_rem = (f.op == .div);
         for (f.items) |*it| {
             const c = &it.input;
             const valid = switch (method) {
-                .blip_native => std.mem.eql(u8, it.q.bytes(), c.mq.bytes()) and (f.mul or std.mem.eql(u8, it.r.bytes(), c.mr.bytes())),
-                .gmp_native, .gmp_zig => gmp.__gmpz_cmp(&it.gq, &c.gq) == 0 and (f.mul or gmp.__gmpz_cmp(&it.gr, &c.gr) == 0),
-                else => std.mem.eql(u8, it.wire_q, c.mq.bytes()) and (f.mul or std.mem.eql(u8, it.wire_r, c.mr.bytes())),
+                .blip_native => std.mem.eql(u8, it.q.bytes(), c.mq.bytes()) and (!has_rem or std.mem.eql(u8, it.r.bytes(), c.mr.bytes())),
+                .gmp_native, .gmp_zig => gmp.__gmpz_cmp(&it.gq, &c.gq) == 0 and (!has_rem or gmp.__gmpz_cmp(&it.gr, &c.gr) == 0),
+                else => std.mem.eql(u8, it.wire_q, c.mq.bytes()) and (!has_rem or std.mem.eql(u8, it.wire_r, c.mr.bytes())),
             };
             if (!valid or !std.mem.eql(u8, it.a.bytes(), c.a.bytes()) or !std.mem.eql(u8, it.b.bytes(), c.b.bytes()) or
                 gmp.__gmpz_cmp(&it.ga, &c.ga) != 0 or gmp.__gmpz_cmp(&it.gb, &c.gb) != 0) return error.IncorrectWork;
@@ -246,9 +309,9 @@ const Row = struct {
     components: [methods.len]Component,
 };
 
-fn measure(width: usize, mul: bool) !Row {
-    const count: usize = if (width <= 256) 64 else if (width <= 2048) 16 else 8;
-    var f = try Fixture.init(std.heap.c_allocator, width, mul, count);
+fn measure(width: usize, op: Op) !Row {
+    const count: usize = if (op == .inv) 32 else if (width <= 256) 64 else if (width <= 2048) 16 else 8;
+    var f = try Fixture.init(std.heap.c_allocator, width, op, count);
     defer f.deinit();
     var row: Row = .{ .size = width, .fixture_count = count, .iterations = undefined, .samples = .{ .cpu_ns = @splat(0), .wall_ns = @splat(0) }, .components = undefined };
     for (methods, &row.components) |m, *c| {
@@ -257,14 +320,15 @@ fn measure(width: usize, mul: bool) !Row {
         _ = try f.batch(m, 1);
         try f.verify(m);
     }
-    const repeats: usize = if (width <= 64) 256 else if (width <= 256) 32 else if (width <= 2048) 8 else 1;
+    const repeats: usize = if (op == .inv)
+        (if (width <= 32) 32 else if (width <= 128) 8 else 4)
+    else if (width <= 64) 256 else if (width <= 256) 32 else if (width <= 2048) 8 else 1;
     row.iterations = count * repeats;
     for (0..rounds) |round| {
         for (0..methods.len) |offset| {
             const i = (round + offset) % methods.len;
             const m = methods[i];
             const c = &row.components[i];
-            // Transfers alone can be orders of magnitude cheaper than arithmetic.
             const loops = switch (m) {
                 .blip_transfer, .gmp_transfer => @max(repeats, 262144 / (count * width), 8),
                 else => repeats,
@@ -290,16 +354,26 @@ pub fn main(init: std.process.Init) !void {
     if (@import("builtin").mode != .ReleaseFast) return error.UnoptimizedBuild;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len != 3) return error.InvalidArguments;
-    const mul = std.mem.eql(u8, args[1], "mul");
-    if (!mul and !std.mem.eql(u8, args[1], "div")) return error.InvalidArguments;
+    const op: Op = if (std.mem.eql(u8, args[1], "mul"))
+        .mul
+    else if (std.mem.eql(u8, args[1], "div"))
+        .div
+    else if (std.mem.eql(u8, args[1], "inv"))
+        .inv
+    else
+        return error.InvalidArguments;
     var sizes = std.mem.splitScalar(u8, args[2], ',');
     var rows: [16]Row = undefined;
     var count: usize = 0;
     while (sizes.next()) |arg| {
         const n = std.fmt.parseInt(usize, arg, 10) catch return error.InvalidArguments;
-        if (count >= rows.len or n < 8 or n > (if (mul) @as(usize, 131072) else 16384) or !std.math.isPowerOfTwo(n) or
-            (count > 0 and n <= rows[count - 1].size)) return error.InvalidArguments;
-        rows[count] = try measure(n, mul);
+        const ok_size = switch (op) {
+            .mul => n >= 8 and n <= 131072 and std.math.isPowerOfTwo(n),
+            .div => n >= 8 and n <= 16384 and std.math.isPowerOfTwo(n),
+            .inv => n >= 16 and n <= 512 and (n % 8 == 0),
+        };
+        if (count >= rows.len or !ok_size or (count > 0 and n <= rows[count - 1].size)) return error.InvalidArguments;
+        rows[count] = try measure(n, op);
         count += 1;
     }
     const report = .{
@@ -308,11 +382,19 @@ pub fn main(init: std.process.Init) !void {
         .build_mode = "ReleaseFast",
         .compiler = @import("builtin").zig_version_string,
         .gmp_version = std.mem.span(gmp.__gmp_version),
-        .method = if (mul) @as([]const u8, "resident-mul-v1") else "resident-div-v1",
+        .method = switch (op) {
+            .mul => @as([]const u8, "resident-mul-v1"),
+            .div => "resident-div-v1",
+            .inv => "resident-inv-v1",
+        },
         .cpu_clock = "CLOCK_PROCESS_CPUTIME_ID",
         .wall_clock = "CLOCK_MONOTONIC",
-        .operation = if (mul) @as([]const u8, "positive equal-byte multiplication") else "positive 2:1 division with remainder",
-        .seed_usage = "0xB2D151A5 + width*257 + index; eight top-bit positions; fixed independently of engine seed",
+        .operation = switch (op) {
+            .mul => @as([]const u8, "positive equal-byte multiplication"),
+            .div => "positive 2:1 division with remainder",
+            .inv => "positive coprime modular inverse",
+        },
+        .seed_usage = "fixed deterministic PRNG seed per width and index; fixed independently of engine seed",
         .normalization = "per operation, seven rotating orders, primary averages seven methods for orchestration only",
         .verification = "full output per fixture after each batch, outputs poisoned beforehand, prepared native references",
         .allocator_coverage = "reused destinations; includes internal API scratch costs; cold allocation unmeasured",
