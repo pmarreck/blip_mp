@@ -11,11 +11,13 @@ pkgs.runCommand name {
   probe="$out/bin/blip-mp-resident"
   zig build-exe -OReleaseFast "''${args[@]}" -femit-bin="$probe"
   for op in div mul; do
-    "$probe" "$op" 8,16 > report
-    jq -e '.correct and (.rows|length==2) and all(.rows[]; (.components | length==7) and all(.components[]; (.cpu_ns|length==7) and all(.cpu_ns[]; .>0)))' report
+    "$probe" "$op" 8,16,23 > report
+    jq -e '.correct and (.rows|length==3) and all(.rows[]; (.components | length==9) and all(.components[]; (.cpu_ns|length==9) and all(.cpu_ns[]; .>0)))' report
   done
-  "$probe" inv 16,32 > report
-  jq -e '.correct and (.rows|length==2) and all(.rows[]; (.components | length==7) and all(.components[]; (.cpu_ns|length==7) and all(.cpu_ns[]; .>0)))' report
+  for op in inv inv_fresh; do
+    "$probe" "$op" 16,24 > report
+    jq -e '.correct and (.rows|length==2) and all(.rows[]; (.components | length==9) and all(.components[]; (.cpu_ns|length==9) and all(.cpu_ns[]; .>0)))' report
+  done
   if "$probe" div 0 >out 2>err; then exit 1; fi
   grep -q InvalidArguments err
 ''

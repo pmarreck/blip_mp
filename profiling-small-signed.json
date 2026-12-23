@@ -1,0 +1,96 @@
+{
+  "schema": "performance-project/v1",
+  "project": "blip_mp",
+  "history_url": "file:///var/lib/performance-profiling",
+  "identity": {
+    "runtime": "Zig-0.16.0/GMP-6.3.0",
+    "build_mode": "ReleaseFast",
+    "concurrency": 1
+  },
+  "cases": [
+    {
+      "name": "small_signed_add_many_1core",
+      "definition": "small-signed-add-v1",
+      "cores": 1,
+      "processes": 5,
+      "mode": "bm",
+      "metric": "cpu_ns",
+      "comparison": "absolute",
+      "command": ["blip-mp-small-signed", "add", "many", "{sizes}"],
+      "sizes": [1, 2, 3, 4, 5, 6, 7],
+      "bounds": [0.1, 10000000],
+      "policy": { "max_cv": 0.1 },
+      "timeout_ms": 120000
+    },
+    {
+      "name": "small_signed_sub_many_1core",
+      "definition": "small-signed-sub-v1",
+      "cores": 1,
+      "processes": 5,
+      "mode": "bm",
+      "metric": "cpu_ns",
+      "comparison": "absolute",
+      "command": ["blip-mp-small-signed", "sub", "many", "{sizes}"],
+      "sizes": [1, 2, 3, 4, 5, 6, 7],
+      "bounds": [0.1, 10000000],
+      "policy": { "max_cv": 0.1 },
+      "timeout_ms": 120000
+    },
+    {
+      "name": "small_signed_mul_many_1core",
+      "definition": "small-signed-mul-v1",
+      "cores": 1,
+      "processes": 5,
+      "mode": "bm",
+      "metric": "cpu_ns",
+      "comparison": "absolute",
+      "command": ["blip-mp-small-signed", "mul", "many", "{sizes}"],
+      "sizes": [1, 2, 3, 4, 5, 6, 7],
+      "bounds": [0.1, 10000000],
+      "policy": { "max_cv": 0.1 },
+      "timeout_ms": 120000
+    },
+    {
+      "name": "small_signed_mul_promoted_many_1core",
+      "definition": "small-signed-mul-promoted-v1",
+      "cores": 1,
+      "processes": 5,
+      "mode": "bm",
+      "metric": "cpu_ns",
+      "comparison": "absolute",
+      "command": ["blip-mp-small-signed", "mul_promoted", "many", "{sizes}"],
+      "sizes": [1, 2, 3, 4],
+      "bounds": [0.1, 10000000],
+      "policy": { "max_cv": 0.1 },
+      "timeout_ms": 120000
+    },
+    {
+      "name": "small_signed_add_single_1core",
+      "definition": "small-signed-add-v1",
+      "cores": 1,
+      "processes": 5,
+      "mode": "bm",
+      "metric": "cpu_ns",
+      "comparison": "absolute",
+      "command": ["blip-mp-small-signed", "add", "single", "{sizes}"],
+      "sizes": [1, 5, 7],
+      "bounds": [0.1, 10000000],
+      "policy": { "max_cv": 0.1 },
+      "timeout_ms": 120000
+    },
+    {
+      "name": "small_signed_mul_single_1core",
+      "definition": "small-signed-mul-v1",
+      "cores": 1,
+      "processes": 5,
+      "mode": "bm",
+      "metric": "cpu_ns",
+      "comparison": "absolute",
+      "command": ["blip-mp-small-signed", "mul", "single", "{sizes}"],
+      "sizes": [1, 5, 7],
+      "bounds": [0.1, 10000000],
+      "policy": { "max_cv": 0.1 },
+      "timeout_ms": 120000
+    }
+  ]
+}

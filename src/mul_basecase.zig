@@ -119,9 +119,9 @@ pub fn mulMagnitudesU64Fast(a: []const u8, b: []const u8, r: []u8) void {
 
 inline fn readSmallTailU64(bytes: []const u8) u64 {
 	std.debug.assert(bytes.len <= 8);
-	var v: u64 = 0;
-	for (bytes, 0..) |byte, idx| v |= @as(u64, byte) << @intCast(8 * idx);
-	return v;
+	var tmp: [8]u8 = .{0} ** 8;
+	@memcpy(tmp[0..bytes.len], bytes);
+	return std.mem.readInt(u64, &tmp, .little);
 }
 
 /// Multiply-add `r[0..r_len] += factor * x[0..x.len]` where `factor` fits in u64.
@@ -137,16 +137,37 @@ fn addMulScalarBytes(r: []u8, x: []const u8, factor: u64) void {
 		std.mem.writeInt(u64, r[i..][0..8], @truncate(p), .little);
 		carry = @truncate(p >> 64);
 	}
-	var c128: u128 = carry;
-	while (i < x.len) : (i += 1) {
-		const sum: u128 = @as(u128, x[i]) * @as(u128, factor) + @as(u128, r[i]) + c128;
-		r[i] = @truncate(sum);
-		c128 = sum >> 8;
+	if (i < x.len) {
+		const x_tail = readSmallTailU64(x[i..]);
+		const rem = r.len - i;
+		if (rem >= 8) {
+			const rv = std.mem.readInt(u64, r[i..][0..8], .little);
+			const p: u128 = @as(u128, x_tail) * @as(u128, factor) + @as(u128, rv) + @as(u128, carry);
+			std.mem.writeInt(u64, r[i..][0..8], @truncate(p), .little);
+			carry = @truncate(p >> 64);
+			i += 8;
+		} else {
+			const rv = readSmallTailU64(r[i..]);
+			const p: u128 = @as(u128, x_tail) * @as(u128, factor) + @as(u128, rv) + @as(u128, carry);
+			var tmp: [8]u8 = undefined;
+			std.mem.writeInt(u64, &tmp, @truncate(p), .little);
+			@memcpy(r[i..], tmp[0..rem]);
+			return;
+		}
 	}
-	while (c128 != 0 and i < r.len) : (i += 1) {
-		const sum: u128 = @as(u128, r[i]) + c128;
-		r[i] = @truncate(sum);
-		c128 = sum >> 8;
+	while (carry != 0 and i + 8 <= r.len) : (i += 8) {
+		const rv = std.mem.readInt(u64, r[i..][0..8], .little);
+		const s: u128 = @as(u128, rv) + @as(u128, carry);
+		std.mem.writeInt(u64, r[i..][0..8], @truncate(s), .little);
+		carry = @truncate(s >> 64);
+	}
+	if (carry != 0 and i < r.len) {
+		const rem = r.len - i;
+		const rv = readSmallTailU64(r[i..]);
+		const s: u128 = @as(u128, rv) + @as(u128, carry);
+		var tmp: [8]u8 = undefined;
+		std.mem.writeInt(u64, &tmp, @truncate(s), .little);
+		@memcpy(r[i..], tmp[0..rem]);
 	}
 }
 
@@ -312,8 +333,9 @@ const testing = std.testing;
 test "mulMagnitudesU64Fast and UnalignedFast match GMP across row counts and carry chains" {
 	const gmp = @import("gmp_test_support");
 	var rng = std.Random.DefaultPrng.init(0xA444_1234);
-	// Cover every a_n mod 4 (1,2,3,4,5,6,7,8,9,16,32 words) and unaligned tails (1..7 bytes).
-	const sizes = [_]usize{ 1, 2, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 40, 48, 56, 64, 72, 73, 128, 255, 256 };
+	// Cover every a_n mod 4 (1,2,3,4,5,6,7,8,9,16,32 words) and unaligned tails (1..7 bytes),
+	// including off-grid widths around 8-byte and dispatch boundaries.
+	const sizes = [_]usize{ 1, 2, 7, 8, 9, 12, 15, 16, 17, 23, 24, 25, 31, 32, 33, 40, 48, 56, 64, 72, 73, 96, 127, 128, 129, 192, 255, 256, 257 };
 	for (sizes) |sa| {
 		for ([_]usize{ sa, 8, 16, 24, 33, 64 }) |sb| {
 			const a = try testing.allocator.alloc(u8, sa);

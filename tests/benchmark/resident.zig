@@ -8,8 +8,8 @@ const now = @import("immediate_add.zig").now;
 const Op = enum(c_int) { div = 0, mul = 1, inv = 2 };
 
 test "resident: each mode computes and validates its own outputs including zero remainders" {
-    for ([_]Op{ .div, .mul, .inv }) |op| for ([_]usize{ 8, 16, 128 }) |n| {
-        if (op == .inv and n == 8) continue;
+    for ([_]Op{ .div, .mul, .inv }) |op| for ([_]usize{ 8, 16, 23, 128 }) |n| {
+        if (op == .inv and n < 16) continue;
         var f = try Fixture.init(std.testing.allocator, n, op, 8);
         defer f.deinit();
         for (methods) |method| {
@@ -20,6 +20,37 @@ test "resident: each mode computes and validates its own outputs including zero 
             try std.testing.expectError(error.IncorrectWork, f.verify(method));
         }
     };
+}
+
+test "resident: limb adapter matches importBlip and exportBlip across 1..1025 bytes" {
+    var x: gmp.Z = undefined;
+    var y: gmp.Z = undefined;
+    gmp.__gmpz_init(&x);
+    defer gmp.__gmpz_clear(&x);
+    gmp.__gmpz_init(&y);
+    defer gmp.__gmpz_clear(&y);
+    var bytes: [1030]u8 = undefined;
+    var encoded: [1060]u8 = undefined;
+    var b1: [1060]u8 = undefined;
+    var b2: [1060]u8 = undefined;
+    var rng = std.Random.DefaultPrng.init(7531);
+    for (1..1026) |n| {
+        rng.random().bytes(bytes[0..n]);
+        for ([_]u8{ 1, 127, 128, 255, 0 }) |high| {
+            if (high == 0 and n != 1) continue;
+            bytes[n - 1] = high;
+            bytes[n] = 0;
+            const payload = bytes[0 .. n + @as(usize, @intFromBool(high >= 128))];
+            const input = encoded[0..try blip.tier3.writeBlip(payload, &encoded)];
+            try importBlipLimbs(&x, input);
+            try importBlip(&y, input);
+            try std.testing.expectEqual(@as(c_int, 0), gmp.__gmpz_cmp(&x, &y));
+            const e1 = try exportBlipLimbs(&x, &b1);
+            const e2 = try exportBlip(&y, &b2);
+            try std.testing.expectEqualSlices(u8, e2, e1);
+            try std.testing.expectEqualSlices(u8, input, e1);
+        }
+    }
 }
 
 test "resident: conversion handles zero, immediate, sign padding and long headers" {
@@ -42,10 +73,21 @@ test "resident: conversion handles zero, immediate, sign padding and long header
     };
 }
 
-const Method = enum { blip_native, gmp_native, gmp_zig, blip_transfer, gmp_transfer, blip_wire, gmp_wire };
+const Method = enum {
+    blip_native,
+    gmp_native,
+    gmp_zig,
+    blip_transfer,
+    gmp_transfer,
+    blip_wire,
+    gmp_wire,
+    gmp_limbs_transfer,
+    gmp_limbs_wire,
+};
 const methods = std.enums.values(Method);
 const Args = extern struct { out: *gmp.Z, rem: *gmp.Z, a: *const gmp.Z, b: *const gmp.Z };
 extern fn resident_gmp(args: [*]const Args, count: usize, repeats: usize, op: c_int) i64;
+extern fn resident_gmp_limbs_compat() c_int;
 
 // Only trusted canonical nonnegative BLIP values enter this benchmark.
 // @big_o {"function":"importBlip","id":"load","n":"encoded bytes","work":"bytes imported","model":"O(n)"}
@@ -63,6 +105,46 @@ fn exportBlip(z: *const gmp.Z, buf: []u8) ![]const u8 {
     var n: usize = 0;
     _ = gmp.__gmpz_export(p.ptr, &n, -1, 8, -1, 0, z);
     n *= 8;
+    if (n == 0) {
+        p[0] = 0;
+        return p[0..1];
+    }
+    while (n > 1 and p[n - 1] == 0) n -= 1;
+    if (n == 1 and p[0] < 128) return p[0..1];
+    if (p[n - 1] >= 128) {
+        p[n] = 0;
+        n += 1;
+    }
+    var header: [16]u8 = undefined;
+    const len = try blip.tier3.writeHeader(&header, n);
+    @memcpy(buf[16 - len .. 16], header[0..len]);
+    return buf[16 - len .. 16 + n];
+}
+
+// Fast public limb-copy adapter (little-endian 64-bit GMP limbs, zero nails).
+// @big_o {"function":"importBlipLimbs","id":"load_limbs","n":"encoded bytes","work":"bytes copied","model":"O(n)"}
+fn importBlipLimbs(z: *gmp.Z, bytes: []const u8) !void {
+    if (@import("builtin").cpu.arch.endian() != .little or resident_gmp_limbs_compat() == 0) {
+        return importBlip(z, bytes);
+    }
+    const p = try blip.tier3.payloadOf(bytes);
+    if (p.len == 0 or p[p.len - 1] >= 128) return error.InvalidInput;
+    const n = p.len - @as(usize, @intFromBool(p[p.len - 1] == 0));
+    const limbs = @max(1, (n + 7) / 8);
+    const dest = gmp.__gmpz_limbs_write(z, @intCast(limbs));
+    dest[limbs - 1] = 0;
+    @memcpy(std.mem.sliceAsBytes(dest[0..limbs])[0..n], p[0..n]);
+    gmp.__gmpz_limbs_finish(z, @intCast(limbs));
+}
+
+// @big_o {"function":"exportBlipLimbs","id":"store_limbs","n":"output bytes","work":"bytes copied","model":"O(n)"}
+fn exportBlipLimbs(z: *const gmp.Z, buf: []u8) ![]const u8 {
+    if (@import("builtin").cpu.arch.endian() != .little or resident_gmp_limbs_compat() == 0) {
+        return exportBlip(z, buf);
+    }
+    const p = buf[16..];
+    var n: usize = gmp.__gmpz_size(z) * 8;
+    if (n != 0) @memcpy(p[0..n], std.mem.sliceAsBytes(gmp.__gmpz_limbs_read(z)[0 .. n / 8]));
     if (n == 0) {
         p[0] = 0;
         return p[0..1];
@@ -105,6 +187,10 @@ const Item = struct {
         try importBlip(&it.ga, it.input.a.bytes());
         try importBlip(&it.gb, it.input.b.bytes());
     }
+    fn loadGmpLimbs(it: *Item) !void {
+        try importBlipLimbs(&it.ga, it.input.a.bytes());
+        try importBlipLimbs(&it.gb, it.input.b.bytes());
+    }
     fn loadBlip(it: *Item) !void {
         try it.a.setBytes(it.input.a.bytes());
         try it.b.setBytes(it.input.b.bytes());
@@ -138,6 +224,18 @@ const Item = struct {
                 }
                 it.wire_q = try exportBlip(if (method == .gmp_transfer) &it.input.gq else &it.gq, it.buf_q);
                 if (has_rem) it.wire_r = try exportBlip(if (method == .gmp_transfer) &it.input.gr else &it.gr, it.buf_r);
+            },
+            .gmp_limbs_transfer, .gmp_limbs_wire => {
+                try it.loadGmpLimbs();
+                if (method != .gmp_limbs_transfer) {
+                    switch (op) {
+                        .mul => gmp.__gmpz_mul(&it.gq, &it.ga, &it.gb),
+                        .div => gmp.__gmpz_tdiv_qr(&it.gq, &it.gr, &it.ga, &it.gb),
+                        .inv => _ = gmp.__gmpz_invert(&it.gq, &it.ga, &it.gb),
+                    }
+                }
+                it.wire_q = try exportBlipLimbs(if (method == .gmp_limbs_transfer) &it.input.gq else &it.gq, it.buf_q);
+                if (has_rem) it.wire_r = try exportBlipLimbs(if (method == .gmp_limbs_transfer) &it.input.gr else &it.gr, it.buf_r);
             },
             .gmp_native, .gmp_zig => unreachable,
         }
@@ -309,8 +407,10 @@ const Row = struct {
     components: [methods.len]Component,
 };
 
-fn measure(width: usize, op: Op) !Row {
-    const count: usize = if (op == .inv) 32 else if (width <= 256) 64 else if (width <= 2048) 16 else 8;
+fn measure(width: usize, op: Op, fresh_inv: bool) !Row {
+    const count: usize = if (op == .inv)
+        (if (fresh_inv) (if (width <= 32) @as(usize, 1024) else if (width <= 128) @as(usize, 256) else 64) else 32)
+    else if (width <= 256) 64 else if (width <= 2048) 16 else 8;
     var f = try Fixture.init(std.heap.c_allocator, width, op, count);
     defer f.deinit();
     var row: Row = .{ .size = width, .fixture_count = count, .iterations = undefined, .samples = .{ .cpu_ns = @splat(0), .wall_ns = @splat(0) }, .components = undefined };
@@ -321,7 +421,7 @@ fn measure(width: usize, op: Op) !Row {
         try f.verify(m);
     }
     const repeats: usize = if (op == .inv)
-        (if (width <= 32) 32 else if (width <= 128) 8 else 4)
+        (if (fresh_inv) 1 else if (width <= 32) @as(usize, 32) else if (width <= 128) @as(usize, 8) else 4)
     else if (width <= 64) 256 else if (width <= 256) 32 else if (width <= 2048) 8 else 1;
     row.iterations = count * repeats;
     for (0..rounds) |round| {
@@ -330,7 +430,7 @@ fn measure(width: usize, op: Op) !Row {
             const m = methods[i];
             const c = &row.components[i];
             const loops = switch (m) {
-                .blip_transfer, .gmp_transfer => @max(repeats, 262144 / (count * width), 8),
+                .blip_transfer, .gmp_transfer, .gmp_limbs_transfer => @max(repeats, 262144 / (count * width), 8),
                 else => repeats,
             };
             c.calls = count * loops;
@@ -354,26 +454,29 @@ pub fn main(init: std.process.Init) !void {
     if (@import("builtin").mode != .ReleaseFast) return error.UnoptimizedBuild;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len != 3) return error.InvalidArguments;
+    var fresh_inv = false;
     const op: Op = if (std.mem.eql(u8, args[1], "mul"))
         .mul
     else if (std.mem.eql(u8, args[1], "div"))
         .div
     else if (std.mem.eql(u8, args[1], "inv"))
         .inv
-    else
-        return error.InvalidArguments;
+    else if (std.mem.eql(u8, args[1], "inv_fresh")) blk: {
+        fresh_inv = true;
+        break :blk .inv;
+    } else return error.InvalidArguments;
     var sizes = std.mem.splitScalar(u8, args[2], ',');
-    var rows: [16]Row = undefined;
+    var rows: [32]Row = undefined;
     var count: usize = 0;
     while (sizes.next()) |arg| {
         const n = std.fmt.parseInt(usize, arg, 10) catch return error.InvalidArguments;
         const ok_size = switch (op) {
-            .mul => n >= 8 and n <= 131072 and std.math.isPowerOfTwo(n),
-            .div => n >= 8 and n <= 16384 and std.math.isPowerOfTwo(n),
-            .inv => n >= 16 and n <= 512 and (n % 8 == 0),
+            .mul => n >= 8 and n <= 131072,
+            .div => n >= 8 and n <= 16384,
+            .inv => n >= 16 and n <= 512,
         };
         if (count >= rows.len or !ok_size or (count > 0 and n <= rows[count - 1].size)) return error.InvalidArguments;
-        rows[count] = try measure(n, op);
+        rows[count] = try measure(n, op, fresh_inv);
         count += 1;
     }
     const report = .{
@@ -383,20 +486,21 @@ pub fn main(init: std.process.Init) !void {
         .compiler = @import("builtin").zig_version_string,
         .gmp_version = std.mem.span(gmp.__gmp_version),
         .method = switch (op) {
-            .mul => @as([]const u8, "resident-mul-v1"),
-            .div => "resident-div-v1",
-            .inv => "resident-inv-v1",
+            .mul => @as([]const u8, "resident-mul-v2"),
+            .div => "resident-div-v2",
+            .inv => if (fresh_inv) "resident-inv-fresh-v2" else "resident-inv-v2",
         },
         .cpu_clock = "CLOCK_PROCESS_CPUTIME_ID",
         .wall_clock = "CLOCK_MONOTONIC",
         .operation = switch (op) {
             .mul => @as([]const u8, "positive equal-byte multiplication"),
             .div => "positive 2:1 division with remainder",
-            .inv => "positive coprime modular inverse",
+            .inv => if (fresh_inv) "positive coprime modular inverse (1024-pair single-use pool)" else "positive coprime modular inverse",
         },
+        .wire_contract = "blip_wire returns a borrowed canonical slice of the reused Mp result; gmp_wire (mpz_import/export) and gmp_limbs_wire (__gmpz_limbs_*) copy into a caller-supplied output buffer",
         .seed_usage = "fixed deterministic PRNG seed per width and index; fixed independently of engine seed",
-        .normalization = "per operation, seven rotating orders, primary averages seven methods for orchestration only",
-        .verification = "full output per fixture after each batch, outputs poisoned beforehand, prepared native references",
+        .normalization = "per operation, nine rotating orders, primary averages nine methods for orchestration only",
+        .verification = "full output per fixture after each timed batch; outputs poisoned beforehand; prepared native references",
         .allocator_coverage = "reused destinations; includes internal API scratch costs; cold allocation unmeasured",
         .rows = rows[0..count],
     };

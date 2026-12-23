@@ -6,6 +6,10 @@
 
 typedef struct { mpz_ptr out, rem; mpz_srcptr a, b; } Arguments;
 
+int resident_gmp_limbs_compat(void) {
+    return (GMP_NAIL_BITS == 0 && sizeof(mp_limb_t) == 8) ? 1 : 0;
+}
+
 // op: 0 = divMod (mpz_tdiv_qr), 1 = mul (mpz_mul), 2 = invMod (mpz_invert).
 // @big_o {"function":"resident_gmp","id":"native","n":"invocations at a fixed width","work":"public GMP calls","model":"O(n)"}
 int64_t resident_gmp(const Arguments *args, size_t count, size_t repeats, int op) {

@@ -4340,11 +4340,17 @@ inline fn loadMagU64FromPay(pay: []const u8, sign: i8, mlen: usize) u64 {
 
 inline fn loadMagU128FromPay(pay: []const u8, sign: i8, mlen: usize) u128 {
 	std.debug.assert(mlen >= 1 and mlen <= 16);
-	if (sign > 0 and mlen == 16) return std.mem.readInt(u128, pay[0..16], .little);
-	var tmp: [16]u8 = if (sign < 0) @splat(0xFF) else @splat(0x00);
-	@memcpy(tmp[0..mlen], pay[0..mlen]);
-	const v = std.mem.readInt(u128, &tmp, .little);
-	return if (sign < 0) 0 -% v else v;
+	if (mlen > 8) {
+		const lo: u64 = std.mem.readInt(u64, pay[0..8], .little);
+		const hi_raw: u64 = std.mem.readInt(u64, pay[mlen - 8 ..][0..8], .little);
+		const shift: u6 = @intCast((16 - mlen) * 8);
+		if (sign > 0) {
+			return (@as(u128, hi_raw >> shift) << 64) | @as(u128, lo);
+		}
+		const hi_signed: u64 = @bitCast(@as(i64, @bitCast(hi_raw)) >> shift);
+		return 0 -% ((@as(u128, hi_signed) << 64) | @as(u128, lo));
+	}
+	return loadMagU64FromPay(pay, sign, mlen);
 }
 
 inline fn storeZeroInline(r: *Mp) void {
@@ -4540,11 +4546,15 @@ fn smallStackTier3Mul(r: *Mp, a: *const Mp, b: *const Mp, a_mlen: usize, b_mlen:
 	}
 
 	const r_len = a_len + b_len;
+	const a_pad = (a_len + 7) & ~@as(usize, 7);
+	const b_pad = (b_len + 7) & ~@as(usize, 7);
+	if (a_pad > a_len) @memset(mag_a_buf[a_len..a_pad], 0);
+	if (b_pad > b_len) @memset(mag_b_buf[b_len..b_pad], 0);
 	var prod_buf: [257]u8 = undefined;
 	if (a == b) {
-		tier3.squareMagnitudes(mag_a_buf[0..a_len], prod_buf[0..r_len]);
+		tier3.squareMagnitudes(mag_a_buf[0..a_pad], prod_buf[0 .. 2 * a_pad]);
 	} else {
-		tier3.mulMagnitudes(mag_a_buf[0..a_len], mag_b_buf[0..b_len], prod_buf[0..r_len]);
+		tier3.mulMagnitudesU64(mag_a_buf[0..a_pad], mag_b_buf[0..b_pad], prod_buf[0 .. a_pad + b_pad]);
 	}
 
 	var mag_len: usize = r_len;

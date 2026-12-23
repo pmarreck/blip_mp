@@ -10,7 +10,7 @@
   "cases": [
     {
       "name": "resident_mul_noasm_1core",
-      "definition": "resident-mul-v1",
+      "definition": "resident-mul-v2",
       "cores": 1,
       "processes": 5,
       "mode": "bm",
@@ -48,7 +48,7 @@
     },
     {
       "name": "resident_div_noasm_1core",
-      "definition": "resident-div-v1",
+      "definition": "resident-div-v2",
       "cores": 1,
       "processes": 5,
       "mode": "bm",
@@ -83,7 +83,7 @@
     },
     {
       "name": "resident_inv_noasm_1core",
-      "definition": "resident-inv-v1",
+      "definition": "resident-inv-v2",
       "cores": 1,
       "processes": 5,
       "mode": "bm",

@@ -93,6 +93,7 @@
 
 				packages.resident-probe = import ./nix/resident.nix { inherit pkgs zig; };
 				packages.resident-probe-noasm = import ./nix/resident.nix { inherit pkgs zig; gmp = gmp-noasm; name = "blip-mp-resident-probe-noasm"; };
+				packages.small-signed-probe = import ./nix/small_signed.nix { inherit pkgs zig; };
 				packages.profile = performance-profiling.packages.${system}.default;
 				packages.demo-app = import ./web { inherit pkgs; };
 				packages.pages = import ./web/site.nix { inherit pkgs; app = self.packages.${system}.demo-app; wasm = self.packages.${system}.demo-wasm; };
@@ -197,6 +198,7 @@
 					demo-browser = import ./web/browser.nix { inherit pkgs; site = self.packages.${system}.pages; };
 				} // {
 					resident = self.packages.${system}.resident-probe;
+					small-signed = self.packages.${system}.small-signed-probe;
 					pages = self.packages.${system}.pages;
 					demo-elm = import ./web/checks.nix { inherit pkgs; };
 					demo-wasm = self.packages.${system}.demo-wasm;
