@@ -40,8 +40,8 @@
 </section>
 <div id="mount"><div id="app"></div>
 <section class="panel fallback" id="benchmarks">
-<h2>blip_mp vs GMP</h2><p>Mean CPU nanoseconds per verified call for a one-byte divisor in the selected run. Lower is faster.</p>
-<table><thead><tr><th>Dividend bytes</th><th>blip_mp (ns)</th><th>GMP (ns)</th></tr></thead><tbody>@@ROWS@@</tbody></table>
+<h2>blip_mp vs GMP</h2><p>Mean CPU nanoseconds per verified resident multiplication call in the selected 1-core run. Lower is faster.</p>
+<table><thead><tr><th>Operand bytes</th><th>blip_mp (ns)</th><th>GMP (ns)</th></tr></thead><tbody>@@ROWS@@</tbody></table>
 <p id="calculator">The chart and calculator require JavaScript. Run the native calculator with <code>nix build</code> and <code>@@EXAMPLE@@</code> to get <strong>@@ANSWER@@</strong>.</p>
 </section>
 </div>
@@ -57,8 +57,8 @@
 <h3>Same BLIP storage, different algorithms</h3>
 <p>In a <a href="https://github.com/pmarreck/blip_mp/blob/yolo/docs/plan_context/performance-follow-up.md#selected-signed-division-results">separate signed division test</a>, both algorithms read and returned BLIP. With a 16,384-byte divisor, recursive Burnikel–Ziegler division used <strong>52% less CPU time</strong> than the public path when the dividend was twice as long. With a dividend just eight bytes longer than the divisor, it used <strong>26% more</strong>. The shape of the problem changed which algorithm won.</p>
 <h3>How competitive is it?</h3>
-<p>The unsigned division kernel used less CPU time on small dividends. GMP led for larger dividends and every sampled public division and FFT multiplication here. Differences in algorithms, assembly, conversions and verification mean these timings alone cannot isolate the effect of storage.</p>
-<p>The public division path uses long division for the larger sizes shown. The FFT test deliberately runs one multiplication algorithm even below its normal 99,999-byte threshold. At 16,384 bytes, the same experiment measured Toom-3 at 4.18 times GMP’s CPU time and the FFT at 6.41 times. Neither figure represents every call to the public multiplier.</p>
+<p>In the December 2026 resident benchmarks, keeping BLIP as the in-memory format beats GMP across full BLIP wire round-trips from <strong>8 to 256 bytes for multiplication</strong> (0.35× to 0.75× GMP’s CPU time) and <strong>8 to 64 bytes for division</strong> (0.48× to 0.94×), because GMP must import and re-export limbs on every transfer.</p>
+<p>On purely resident native calls, portable Zig on byte-granular BLIP runs within <strong>1.42× to 3.44×</strong> of hand-written x86-64 assembly GMP on multiplication (8 B to 128 KB) and <strong>1.59× to 3.34×</strong> on division (8 B to 16 KB), while beating portable C GMP (<code>--disable-assembly</code>) by 1.3× to 3.0× across operations and matching or beating assembly GMP on modular inverse (0.69× to 1.04× across 128 to 2048 bits).</p>
 <details><summary>Measurement method and limitations</summary>
 <p>The chart shows recorded native runs on Linux x86-64, Threadripper 3990X, Zig 0.16.0 ReleaseFast and GMP 6.3.0. Each line shows measured CPU time per call from the selected process at each size. Equal distances along each axis represent equal factors. The separate ratio is the median of paired sample ratios across processes. These measurements describe the sampled sizes and cannot establish asymptotic complexity.</p>
 <p>Unbaselined means no historical baseline was accepted. Inconclusive means variation remained high. Timings include result checks with different adapters. The browser calculator runs a bounded subset of the byte kernels. JavaScript converts decimal strings and WebAssembly handles the arithmetic and BLIP encoding.</p>

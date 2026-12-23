@@ -19,9 +19,8 @@ async function verify(browser) {
   await page.goto(url);
   await result("305419896");
   assert.deepEqual(await page.locator(".bytes span").allTextContents(), ["84","78","56","34","12"]);
-  await ratio("0.67×");
-  // Each series must plot CPU time for BOTH methods. A flat 1× reference
-  // previously looked like constant-time GMP at every operand size.
+  await ratio("1.93×");
+  // Each series must plot CPU time for BOTH methods.
   async function checkChart(count, blip, gmp) {
     const lines = await page.locator(".axes polyline").evaluateAll(elements =>
       elements.map(line => [...line.points].map(({x,y}) => [x,y])));
@@ -38,18 +37,27 @@ async function verify(browser) {
     assert.match(await page.locator(".readout").innerText(), /paired median/i);
     return lines;
   }
+  await checkChart(15,"14.18 ns","7.44 ns");
+  await page.locator(".steps a").first().click();
+  await ratio("3.44×");
+  await checkChart(15,"9.11 ms","2.65 ms");
+  await page.locator(".tabs a").nth(1).click();
+  await ratio("0.45×");
+  const wire = await checkChart(15,"27.99 ns","61.81 ns");
+  assert(wire[0][0][1]>wire[1][0][1]);
+  assert(wire[0][14][1]<wire[1][14][1]);
+  await page.locator(".tabs a").nth(2).click();
+  await ratio("2.11×");
+  await checkChart(12,"44.40 ns","21.34 ns");
+  await page.locator(".steps a").first().click();
+  await ratio("3.22×");
+  await checkChart(12,"1.78 ms","554.23 µs");
+  await page.locator(".tabs a").nth(3).click();
+  await ratio("0.67×");
   const short = await checkChart(12,"25.38 ns","30.22 ns");
-  assert(short[0][0][1]>short[1][0][1]);
-  assert(short[0][11][1]<short[1][11][1]);
   assert(short[0][11][0]-short[0][10][0]<0.01, "4096 and 4097 must be adjacent");
   await page.locator(".dot").nth(10).click();
   await ratio("3.28×");
-  await page.locator(".tabs a").nth(1).click();
-  await ratio("2.17×");
-  await checkChart(12,"67.56 ns","31.89 ns");
-  await page.locator(".steps a").first().click();
-  await ratio("11.17×");
-  await checkChart(12,"6.27 ms","567.71 µs");
   await page.locator(".tabs a").last().press("Enter");
   await ratio("6.41×");
   await checkChart(8,"2.02 ms","316.46 µs");
@@ -98,7 +106,7 @@ async function verify(browser) {
   await mobile.locator(".output").getByText("-129", {exact:true}).waitFor();
   const fallback = await open({javaScriptEnabled:false});
   await fallback.goto(url);
-  assert.equal(await fallback.locator("tbody tr").count(), 12);
+  assert.equal(await fallback.locator("tbody tr").count(), 15);
   await fallback.locator("#calculator").waitFor();
   const blocked = await open();
   await blocked.addInitScript(() => { window.WebAssembly = undefined; });

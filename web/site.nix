@@ -22,6 +22,7 @@ in pkgs.runCommand "blip-mp-pages" {
   cp ${../docs/benchmarks/storage-aware/division-single-variable-summary.json} small.json
   cp ${../docs/benchmarks/storage-aware/division-bounded-competitors-summary.json} large.json
   cp ${../docs/benchmarks/goldilocks/crossover-summary.json} fft.json
+  cp ${../docs/benchmarks/resident/resident-summary.json} resident.json
   tar xzf ${font} package/files/dm-sans-latin-wght-normal.woff2 package/LICENSE
   cp package/LICENSE site/DM-Sans-LICENSE.txt
   cp package/files/dm-sans-latin-wght-normal.woff2 font.woff2

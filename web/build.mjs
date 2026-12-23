@@ -3,14 +3,29 @@ import {art,logo} from "./art.mjs";
 import assert from "node:assert/strict";
 const read = path => readFileSync(path,"utf8");
 const binary = path => readFileSync(path).toString("base64");
-const repo="https://github.com/pmarreck/blip_mp/blob/yolo/docs/plan_context/performance-follow-up.md#";
-const specs=[
-  ["small","Short divisor","Dividend","Unsigned kernel with a one-byte divisor. Both paths check the quotient and remainder.","variable-small-divisor-results","small.json","dividend_bytes","current",r=>r.current_to_gmp],
-  ["public","Public division","Divisor","Positive inputs, dividend twice the divisor’s byte length. Each library starts and finishes in its native format.","gmp-refresh-after-bounded-quotient-selection","large.json","divisor_bytes","public_blip",r=>r.public_to_gmp],
-  ["fft","FFT multiply","Each operand","Forced Goldilocks FFT on equal magnitudes. GMP input import is excluded and raw byte export is included.","goldilocks-crossover-results","fft.json","operand_bytes","selected_fft",r=>r.comparisons.find(c=>c.numerator==="selected_fft" && c.denominator==="gmp")]
+const repo="https://github.com/pmarreck/blip_mp/blob/yolo/docs/plan_context/";
+const resident=JSON.parse(read("resident.json"));
+const residentSeries=(key,name,dimension,note,caseName,blipMethod,gmpMethod,ratioField)=>{
+  const points=resident.filter(r=>r.case===caseName).map(r=>{
+    const cpu=m=>{
+      const matches=r.selected_components.filter(c=>c.method===m);
+      assert.equal(matches.length,1);
+      const ns=matches[0].cpu_ns;
+      assert(Number.isFinite(ns)&&ns>0);
+      return ns;
+    };
+    return {size:r.size_bytes,blip:cpu(blipMethod),gmp:cpu(gmpMethod),ratio:r[ratioField].paired_median,verdict:r.verdict};
+  });
+  assert.equal(points.length,caseName.includes("_mul_")?15:12);
+  assert(points.every((p,i)=>Number.isFinite(p.ratio)&&p.ratio>0&&p.size>(points[i-1]?.size??0)&&["INCONCLUSIVE","UNBASELINED"].includes(p.verdict)));
+  return {key,name,dimension,note,source:repo+"resident-arithmetic.md#verified-december-2026-results-de80dec-vs-b10c691-baseline",date:"December 2026",points};
+};
+const legacySpecs=[
+  ["small","Short divisor","Dividend","Unsigned kernel with a one-byte divisor. Both paths check the quotient and remainder.","performance-follow-up.md#variable-small-divisor-results","small.json","dividend_bytes","current",r=>r.current_to_gmp],
+  ["fft","Forced FFT","Each operand","Historical October 2026 forced Goldilocks FFT comparison before the 24-bit SIMD ShiftedGold path.","performance-follow-up.md#goldilocks-crossover-results","fft.json","operand_bytes","selected_fft",r=>r.comparisons.find(c=>c.numerator==="selected_fft" && c.denominator==="gmp")]
 ];
 // @big_o {"function":"build.series","id":"project","n":"source records","work":"records inspected","model":"O(n)"}
-const series=specs.map(([key,name,dimension,note,anchor,file,field,method,comparison])=>{
+const legacySeries=legacySpecs.map(([key,name,dimension,note,anchor,file,field,method,comparison])=>{
   const points=JSON.parse(read(file)).filter(r=>r.cores===1 && (key!=="small"||r.divisor_bytes===1))
     .map(r=>{
       const cpu=name=>{
@@ -24,8 +39,14 @@ const series=specs.map(([key,name,dimension,note,anchor,file,field,method,compar
     });
   assert.equal(points.length,key==="fft"?8:12);
   assert(points.every((p,i)=>Number.isFinite(p.ratio)&&p.ratio>0&&p.size>(points[i-1]?.size??0)&&["INCONCLUSIVE","UNBASELINED"].includes(p.verdict)));
-  return {key,name,dimension,note,source:repo+anchor,points};
+  return {key,name,dimension,note,source:repo+anchor,date:"October 2026",points};
 });
+const series=[
+  residentSeries("mul","Public multiply","Each operand","Resident native multiplication on equal-width positive inputs. Uses addmul_4, Karatsuba, Toom-3 and 4-wide SIMD ShiftedGold FFT.","resident_mul_1core","blip_native","gmp_native","native_to_gmp"),
+  residentSeries("wire","Wire multiply","Each operand","Full BLIP wire round-trip: load two BLIP integers, multiply, and emit canonical BLIP. Wins 8 B–256 B where GMP import/export dominates.","resident_mul_1core","blip_wire","gmp_wire","wire_to_gmp"),
+  residentSeries("public","Public division","Divisor","Resident native division with remainder (dividend twice the divisor width). Uses Moller-Granlund divModU256, Knuth and guarded Burnikel-Ziegler.","resident_div_1core","blip_native","gmp_native","native_to_gmp"),
+  ...legacySeries
+];
 const quick=read("guide.md").split("```bash\n")[1].split("\n```")[0];
 const safe=data=>JSON.stringify(data).replaceAll("<","\\u003c");
 const tokens={

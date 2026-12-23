@@ -12,7 +12,7 @@ type alias Point =
 
 
 type alias Series =
-    { key : String, name : String, dimension : String, note : String, source : String, points : List Point }
+    { key : String, name : String, dimension : String, note : String, source : String, date : String, points : List Point }
 
 
 
@@ -22,12 +22,13 @@ type alias Series =
 decode : Decoder (List Series)
 decode =
     D.list
-        (D.map6 Series
+        (D.map7 Series
             (D.field "key" D.string)
             (D.field "name" D.string)
             (D.field "dimension" D.string)
             (D.field "note" D.string)
             (D.field "source" D.string)
+            (D.field "date" D.string)
             (D.field "points" (D.list (D.map5 Point (D.field "size" D.int) (D.field "blip" D.float) (D.field "gmp" D.float) (D.field "ratio" D.float) (D.field "verdict" D.string))))
         )
 
@@ -40,14 +41,14 @@ destination : String -> ( String, Int )
 destination fragment =
     case String.split "/" fragment of
         [ "#benchmarks", key, index ] ->
-            if List.member key [ "small", "public", "fft" ] then
+            if List.member key [ "mul", "wire", "public", "small", "fft" ] then
                 ( key, max 0 (Maybe.withDefault 0 (String.toInt index)) )
 
             else
-                ( "small", 0 )
+                ( "mul", 0 )
 
         _ ->
-            ( "small", 0 )
+            ( "mul", 0 )
 
 
 link : String -> Int -> Html.Attribute msg
@@ -152,6 +153,12 @@ chart s index point =
         sizes : List Int
         sizes =
             case s.key of
+                "mul" ->
+                    [ 8, 64, 512, 4096, 32768, 131072 ]
+
+                "wire" ->
+                    [ 8, 64, 512, 4096, 32768, 131072 ]
+
                 "fft" ->
                     [ 16384, 32768, 65536, 131072, 262144 ]
 
@@ -282,5 +289,5 @@ chart s index point =
                 ]
             ]
         , div [ class "caption" ] [ text "Lines show mean CPU time in the selected run. Ratios use paired samples across runs and can differ from the quotient of these means. Use the arrows for adjacent sizes." ]
-        , div [ class "cohort" ] [ text ("1 CPU · " ++ String.toLower point.verdict ++ " · October 2026") ]
+        , div [ class "cohort" ] [ text ("1 CPU · " ++ String.toLower point.verdict ++ " · " ++ s.date) ]
         ]
