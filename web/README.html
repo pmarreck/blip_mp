@@ -4,20 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>blip_mp · Big integers, byte by byte</title>
-<meta name="description" content="Explore BLIP integer storage, run exact arithmetic in your browser and compare measured CPU time with GMP.">
+<meta name="description" content="Pure Zig arbitrary-precision integers with canonical BLIP storage. Verified CPU benchmarks cover small signed arithmetic, byte interchange and resident operations against portable and assembly GMP.">
 <link rel="canonical" href="https://pmarreck.github.io/blip_mp/README.html">
 <link rel="icon" href="icon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://pmarreck.github.io/blip_mp/README.html">
 <meta property="og:title" content="blip_mp · Big integers, byte by byte">
-<meta property="og:description" content="Run exact integer arithmetic and explore where BLIP storage competes with GMP.">
+<meta property="og:description" content="Pure Zig arbitrary-precision integers on canonical BLIP bytes. Explore verified CPU benchmarks against portable and assembly GMP.">
 <meta property="og:image" content="https://pmarreck.github.io/blip_mp/preview.png">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A BLIP integer split into one orange prefix byte and four blue payload bytes.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="blip_mp · Big integers, byte by byte">
-<meta name="twitter:description" content="Run exact integer arithmetic and explore where BLIP storage competes with GMP.">
+<meta name="twitter:description" content="Pure Zig arbitrary-precision integers on canonical BLIP bytes. Explore verified CPU benchmarks against portable and assembly GMP.">
 <meta name="twitter:image" content="https://pmarreck.github.io/blip_mp/preview.png">
 <meta name="twitter:image:alt" content="A BLIP integer split into one orange prefix byte and four blue payload bytes.">
 <script type="application/json" id="frontmatter">@@META@@</script>
@@ -33,21 +33,21 @@
 <section class="hero">
 <div class="intro"><div class="eyebrow"><i></i> Arithmetic in Zig</div>
 <h1>Big integers,<br><em>byte by byte.</em></h1>
-<p>Portable Zig big integers stored directly as variable-length <a href="https://github.com/pmarreck/BLIP">BLIP</a> bytes — <strong>zero limb arrays</strong>. Faster than portable C GMP by up to 2.9× natively, faster than hand-written assembly GMP on BLIP wire ops and 128-bit modular inverse, and within 1.4×–3.4× of x86-64 assembly up to 128 KB.</p>
+<p>Pure Zig arbitrary-precision integers stored directly as canonical <a href="https://github.com/pmarreck/BLIP">BLIP</a> bytes with <strong>zero stored limb arrays</strong>. Verified CPU-time benchmarks below compare small signed <code>i64</code> arithmetic, short BLIP wire round-trips (against both standard and fast limb-copy GMP adapters), modular inverse, and resident multi-kilobyte ops against portable C and assembly GMP.</p>
 <div class="actions"><a href="#benchmarks" class="primary">Explore benchmarks <span>↓</span></a><a class="secondary" href="#calculator">Try calculator <span>→</span></a></div>
 </div>
 <figure>@@ART@@</figure>
 </section>
 <section class="wins" aria-label="Headline benchmark wins">
-<a class="win-card" href="#benchmarks/mul-c/4"><span class="win-tag">vs Portable C GMP</span><strong>2.9× faster</strong><span>Native 128 B multiply (0.34×) · wins 16 B–16 KB with zero limb arrays</span></a>
-<a class="win-card" href="#benchmarks/wire/1"><span class="win-tag">vs Assembly GMP · Wire</span><strong>2.9× faster</strong><span>BLIP wire 16 B multiply (0.35×) · wins 8 B–256 B round-trip</span></a>
-<a class="win-card" href="#benchmarks/inv/0"><span class="win-tag">vs Assembly GMP · Native</span><strong>1.75× faster</strong><span>128-bit modular inverse (0.57×) · wins wire through 768-bit</span></a>
-<a class="win-card" href="#benchmarks/div-wire/0"><span class="win-tag">vs Assembly GMP · Wire</span><strong>2.1× faster</strong><span>BLIP wire 8–16 B division (0.48×) · wins 8 B–64 B round-trip</span></a>
+<a class="win-card" href="#benchmarks/small-i64/4"><span class="win-tag">vs Assembly GMP · Small i64</span><strong>1.80× faster</strong><span>signed32 mul 0.56× [0.56–0.56] · add up to 1.98× · promoted i128 1.07×–1.34× (cd7de1b)</span></a>
+<a class="win-card" href="#benchmarks/mul-c/4"><span class="win-tag">vs Portable C GMP</span><strong>2.92× faster</strong><span>Native 128 B mul 0.34× [0.34–0.35] · wins 16 B–16 KB natively (cd7de1b)</span></a>
+<a class="win-card" href="#benchmarks/wire-limbs/1"><span class="win-tag">vs Assembly GMP · Limb Wire</span><strong>1.49× faster</strong><span>16 B BLIP wire 0.67× [0.65–0.68] vs __gmpz_limbs_* · wins 8–33 B · 2.52× vs mpz_import/export</span></a>
+<a class="win-card" href="#benchmarks/inv/0"><span class="win-tag">vs Assembly GMP · 128-bit invMod</span><strong>1.80× faster</strong><span>0.56× [0.55–0.56] on 32×32 pool · 1.46× faster (0.68×) on 1,024-pair fresh pool (cd7de1b)</span></a>
 </section>
 <div id="mount"><div id="app"></div>
 <section class="panel fallback" id="benchmarks">
-<h2>blip_mp vs GMP</h2><p>Mean CPU nanoseconds per verified resident multiplication call vs portable C GMP (--disable-assembly) in the selected 1-core run. Lower is faster.</p>
-<table><thead><tr><th>Operand bytes</th><th>blip_mp (ns)</th><th>GMP (C) (ns)</th></tr></thead><tbody>@@ROWS@@</tbody></table>
+<h2>blip_mp vs GMP</h2><p>Component CPU medians and paired ratios [5-process min–max] for signed small-integer multiplication vs assembly GMP at commit cd7de1b (1 CPU, Threadripper 3990X). Lower is faster.</p>
+<table><thead><tr><th>Cohort</th><th>blip_mp (ns)</th><th>GMP (asm) (ns)</th><th>Paired ratio</th></tr></thead><tbody>@@ROWS@@</tbody></table>
 <p id="calculator">The chart and calculator require JavaScript. Run the native calculator with <code>nix build</code> and <code>@@EXAMPLE@@</code> to get <strong>@@ANSWER@@</strong>.</p>
 </section>
 </div>
@@ -57,18 +57,18 @@
 <p>GMP stores a big integer’s magnitude in fixed-width words called limbs. We built blip_mp as an independent Zig library to test whether computing directly on the bytes you transmit can save CPU time.</p>
 <p>Small values from 0 to 127 fit in one byte. For other values, a <a href="https://github.com/pmarreck/BLIP">Binary Large Integer Prefix</a> describes the payload length and byte order. The library interprets the payload as a signed two’s-complement integer.</p>
 <p>Consider 305,419,896. The prefix <code>84</code> signals four little-endian bytes, <code>78 56 34 12</code>. The calculator shows the same encoding. Try 127 + 1 to see why positive 128 needs a trailing zero sign byte.</p>
-<p>Working on bytes can save a conversion. The processor can still read a register’s worth at once. Even FFT residues keep their BLIP encoding between operations, so repeated decoding can cost more than it saves.</p>
-<h3>Why do carries still matter?</h3>
-<p>GMP stores its limbs side by side in memory. A carry can pass through a processor flag without moving the words. blip_mp can also read eight bytes at once. Both must propagate a carry across a long integer. Keeping the wire format in memory can save conversion work when data arrives or leaves.</p>
-<h3>Same BLIP storage, different algorithms</h3>
-<p>In a <a href="https://github.com/pmarreck/blip_mp/blob/yolo/docs/plan_context/performance-follow-up.md#selected-signed-division-results">separate signed division test</a>, both algorithms read and returned BLIP. With a 16,384-byte divisor, recursive Burnikel–Ziegler division used <strong>52% less CPU time</strong> than the public path when the dividend was twice as long. With a dividend just eight bytes longer than the divisor, it used <strong>26% more</strong>. The shape of the problem changed which algorithm won.</p>
-<h3>How competitive is it?</h3>
-<p><strong>Against portable C GMP (<code>--disable-assembly</code>):</strong> portable Zig on byte-granular BLIP wins decisively with zero stored limb arrays — <strong>0.34×–0.69×</strong> on native multiplication across 16 B–16 KB (up to 2.9× faster natively, 4.0× faster on the wire), <strong>0.58×–0.95×</strong> on native division across 16 B and 128 B–16 KB (<strong>0.47×–0.91×</strong> across every wire size), and <strong>0.44×–0.75×</strong> on modular inverse across every size from 128 to 2048 bits.</p>
-<p><strong>Against hand-written x86-64 assembly GMP:</strong> keeping BLIP as the in-memory format beats GMP across full BLIP wire round-trips from <strong>8 to 256 bytes for multiplication</strong> (0.35×–0.75×) and <strong>8 to 64 bytes for division</strong> (0.48×–0.94×), beats assembly GMP natively on <strong>128-bit and 192-bit modular inverse</strong> (0.57× and 0.98×; wire wins through 768-bit), and stays within <strong>1.42×–3.44×</strong> natively on multiplication (8 B–128 KB) and <strong>1.59×–3.34×</strong> on division (8 B–16 KB). That proves stored limb arrays are not GMP’s speed advantage; hand-tuned x86-64 <code>mulx</code>/<code>adcx</code>/<code>adox</code> assembly accounts for the remaining native gap. Earlier October 2026 baselines remain accessible at <a href="#benchmarks/small/0">short divisor</a> and <a href="#benchmarks/fft/7">forced FFT</a>.</p>
+<p>Compact wire encodings and resident object size are separate measurements: <code>Mp</code> is a 72-byte struct in 64-bit builds (inline capacity plus metadata). Wire compactness alone does not prove lower resident memory than GMP.</p>
+<h3>Why do carries and adapters matter?</h3>
+<p>GMP stores its limbs side by side in memory. blip_mp reads eight bytes at a time into CPU registers without storing limb arrays. On wire interchange, the comparator matters: our probe reports both standard <code>mpz_import</code>/<code>mpz_export</code> and a fast public <code>__gmpz_limbs_*</code> copy adapter (little-endian 64-bit limbs, zero nails) side by side. Note the API contract too: <code>blip_wire</code> returns a borrowed canonical slice of the reused <code>Mp</code> result, whereas the GMP adapters copy into a caller-supplied buffer.</p>
+<h3>Where blip_mp wins and where assembly GMP leads (<code>cd7de1b</code>)</h3>
+<p><strong>Small signed <code>i64</code>-fitting arithmetic vs assembly GMP:</strong> our cleanest reproducible win across reused multiprecision objects. Across all 7 input groups (1–127 through signed 32-bit, wide signed 63-bit, and <code>i64</code> extrema), <code>blip_mp</code> won 5/5 processes on every group: <strong>0.51×–0.59×</strong> on addition (1.69×–1.98× faster), <strong>0.79×–0.98×</strong> on subtraction, and <strong>0.56×–0.59×</strong> on multiplication (1.71×–1.80× faster). When <code>i64</code> operands produce a promoted <code>i128</code> result, assembly GMP leads by <strong>1.07×–1.34×</strong>.</p>
+<p><strong>Short BLIP wire interchange vs assembly GMP:</strong> against standard <code>mpz_import</code>/<code>mpz_export</code>, <code>blip_wire</code> wins <strong>8–257 B</strong> on multiply (0.25×–0.75×) and <strong>8–64 B</strong> on division (0.48×–0.93×; near parity 1.00× at 128 B). Against the much faster <code>__gmpz_limbs_*</code> adapter, <code>blip_wire</code> still wins every tested width from <strong>8 B through 33 B</strong> on multiply (0.61×–0.98×, including off-grid widths after fixing the 23 B / 31 B unaligned-tail cliff) and <strong>8–16 B</strong> on division (0.70×–0.89×), while GMP leads from 48 B upward on multiply and 32 B upward on division. See <a href="#benchmarks/div-wire/0">wire division (limbs)</a>.</p>
+<p><strong>128-bit modular inverse vs assembly GMP:</strong> <code>0.56×</code> [0.55–0.56] (1.80× faster) on the 32-pair × 32 pool and <code>0.68×</code> [0.68–0.69] (1.46× faster) on a 1,024-pair single-use pool. Larger moduli (192–2048 bits) depend on CPU and GMP build (0.95×–1.06× on Threadripper 3990X with nixpkgs GMP; 1.04×–1.49× in an independent Zen 4 replication with <code>-march=native</code> GMP).</p>
+<p><strong>Portable C GMP (<code>--disable-assembly</code>) vs native assembly GMP:</strong> against portable C GMP, <code>blip_mp</code> wins native multiply across <strong>16 B–16 KB</strong> (0.34×–0.72×), native division across 16 B and 128 B–16 KB (0.58×–0.94×), and modular inverse across every width 128–2048 bits (0.42×–0.75×). Disabling assembly changes GMP kernels and tuning too, so it does not isolate limb storage as the sole causal variable. Against hand-written x86-64 assembly GMP, native large multiply (1.39×–3.37×) and division (1.36×–3.33×) remain faster in GMP. Earlier October 2026 baselines remain accessible at <a href="#benchmarks/small/0">short divisor</a> and <a href="#benchmarks/fft/7">forced FFT</a>.</p>
 <details><summary>Measurement method and limitations</summary>
-<p>The chart shows recorded native runs on Linux x86-64, Threadripper 3990X, Zig 0.16.0 ReleaseFast and GMP 6.3.0. Each line shows measured CPU time per call from the selected process at each size. Equal distances along each axis represent equal factors. The separate ratio is the median of paired sample ratios across processes. These measurements describe the sampled sizes and cannot establish asymptotic complexity.</p>
-<p>Unbaselined means no historical baseline was accepted. Inconclusive means variation remained high. Timings include result checks with different adapters. The browser calculator runs a bounded subset of the byte kernels. JavaScript converts decimal strings and WebAssembly handles the arithmetic and BLIP encoding.</p>
-<a href="https://github.com/pmarreck/blip_mp/blob/yolo/docs/plan_context/performance-follow-up.md">Read the experimental record ↗</a></details>
+<p>Primary charts show 1-core <code>CLOCK_PROCESS_CPUTIME_ID</code> runs at exact commit <code>cd7de1b</code> on Linux x86-64 (AMD Ryzen Threadripper 3990X, Zig 0.16.0 ReleaseFast, GMP 6.3.0). Each plotted point is the median across 5 processes of round medians. Headline ratios are medians of paired within-round ratios across 5 processes, shown with their exact 5-process <code>[min–max]</code> spread; ratios within ±3% (0.97×–1.03×) are labeled near parity. Process ranges describe observed spread, not formal confidence intervals.</p>
+<p>Every resident and small-signed timed batch poisons output destinations beforehand and verifies every output against independent references after timing ends (not inside the timed loop). <code>unbaselined</code> means no prior accepted cohort baseline existed; it does not invalidate a within-run GMP comparison. <code>inconclusive</code> means sample CV exceeded 10% across attempts. Historical Apple Silicon results are preserved in dated records and do not describe commit <code>cd7de1b</code>. The browser calculator compiles a bounded subset of the byte kernels to WebAssembly.</p>
+<a href="https://github.com/pmarreck/blip_mp/blob/yolo/docs/plan_context/resident-arithmetic.md#verified-december-23-2026-audit-cd7de1b">Read the December 2026 audit record ↗</a></details>
 <details><summary>Build and run locally</summary><pre>@@QUICK@@</pre><a href="https://github.com/pmarreck/blip_mp#use-as-a-library">Use the Zig library ↗</a></details>
 </div></section>
 </main>

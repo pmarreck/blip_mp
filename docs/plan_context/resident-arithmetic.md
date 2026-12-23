@@ -68,11 +68,62 @@ Sanitized summary: [resident-wins-summary.json](../benchmarks/resident/resident-
 - **`resident_div_noasm_1core` (division vs portable C GMP `--disable-assembly`)**: **`0.58×–0.95×` natively** across 16 B and 128 B–16,384 B, and **`0.47×–0.91×` on BLIP wire across every tested size (8 B–16,384 B)**.
 - **`resident_inv_noasm_1core` (`invMod` vs portable C GMP `--disable-assembly`)**: **`0.44×–0.75×` natively** and **`0.42×–0.72×` on BLIP wire** across every tested size (128-bit to 2048-bit).
 
+## Verified December 23, 2026 audit (`cd7de1b`)
+
+Following an independent review of `2696ee17`, commits `aeda05d` and `cd7de1b` fixed the non-multiple-of-8 multiplication cliff (`loadMagU128FromPay` overlapping 8-byte loads, stack zero-padding in `smallStackTier3Mul`, and word-granular `addMulScalarBytes` in [mul_basecase.zig](../../src/mul_basecase.zig)), added a side-by-side GMP public limb-copy adapter (`__gmpz_limbs_write`/`__gmpz_limbs_finish`/`__gmpz_limbs_read`, verified across 4,101 equivalence cases), added off-grid widths and a 1,024-pair single-use `inv_fresh` pool to [resident.zig](../../tests/benchmark/resident.zig), and added a checked small signed `i64` + promoted `i128` probe in [small_signed.zig](../../tests/benchmark/small_signed.zig).
+
+All 14 single-core `CLOCK_PROCESS_CPUTIME_ID` cohorts were re-measured on Linux x86-64 (AMD Ryzen Threadripper 3990X, Zig 0.16.0 `ReleaseFast`, GMP 6.3.0) at exact commit `cd7de1b`. Sanitized summary: [resident-audit-summary.json](../benchmarks/resident/resident-audit-summary.json). Ratios below 1.0 favor `blip_mp`; process ranges report `[min..max]` across 5 independent processes, with a predeclared ±3% practical tie band (`0.97×–1.03×`).
+
+### Small signed `i64` arithmetic vs promoted `i128` products (`cd7de1b`, assembly GMP)
+
+Reused `Mp` vs `mpz_t` objects called via public APIs from Zig (`256` prepared pairs × `4,096` repeats across 8 alternating rounds; outputs poisoned beforehand and checked against independent `i128` arithmetic after every round). All cohorts `UNBASELINED`, 5/5 process wins on all 21 `i64`-fitting groups and 0/5 on promoted products:
+
+| Input group | Add (`blip/gmp`) | Sub (`blip/gmp`) | Mul `i64`-fitting (`blip/gmp`) |
+| --- | ---: | ---: | ---: |
+| `immediate_1_127` | **0.555×** `[0.514..0.557]` | **0.976×** `[0.974..0.978]` | **0.585×** `[0.584..0.586]` |
+| `l2_128_32k` | **0.592×** `[0.548..0.593]` | **0.874×** `[0.873..0.875]` | **0.557×** `[0.556..0.559]` |
+| `l3_100k_8m` | **0.593×** `[0.551..0.593]` | **0.875×** `[0.873..0.876]` | **0.557×** `[0.556..0.558]` |
+| `l4_10m_1b` | **0.593×** `[0.551..0.594]` | **0.876×** `[0.874..0.878]` | **0.558×** `[0.557..0.558]` |
+| `signed32` | **0.508×** `[0.469..0.517]` | **0.803×** `[0.799..0.808]` | **0.557×** `[0.555..0.558]` |
+| `wide63` | **0.505×** `[0.449..0.514]` | **0.785×** `[0.779..0.789]` | **0.565×** `[0.564..0.566]` |
+| `edges_i64` | **0.565×** `[0.526..0.568]` | **0.927×** `[0.924..0.932]` | **0.558×** `[0.557..0.559]` |
+
+- **Single-item pool (`1` pair × `524,288` repeats)**: `add` `0.649×–0.667×` (`1.50×–1.54×` faster); `mul` `0.471×–0.560×` (`1.79×–2.12×` faster), 5/5 process wins on every group.
+- **Promoted `i64 × i64 -> i128` products (`mul_promoted`, inputs fit `i64`, product exceeds `i64`)**: `signed40` **1.072×** `[1.065..1.082]`, `signed48` **1.076×** `[1.065..1.083]`, `wide63` **1.342×** `[1.341..1.346]`, `edges_promoted` **1.156×** `[1.153..1.170]` (GMP wins 5/5 processes when the result promotes past `i64`).
+
+### Side-by-side wire adapters and off-grid widths (`cd7de1b`, assembly GMP)
+
+`blip_wire` returns a borrowed canonical slice of the reused `Mp` result; `gmp_wire` (`mpz_import`/`mpz_export`) and `gmp_limbs_wire` (`__gmpz_limbs_*`, little-endian 64-bit limbs, zero nails) copy into a caller-supplied output buffer.
+
+- **Off-grid cliff fixed (`resident_mul_edge_1core`, `UNBASELINED`)**: `9–15 B` dropped to `15.3–15.8 ns` (`1.74×–1.80×` native), `23 B` dropped from `67.6 ns` (`5.27×`) to `35.7 ns` (`2.34× [2.29..2.38]`), and `31 B` dropped from `72.1 ns` (`4.06×`) to `39.2 ns` (`2.12× [2.10..2.16]`).
+- **Multiply wire crossover**: vs standard `mpz_import`/`mpz_export`, `blip_wire` wins `8–257 B` (`0.249×–0.750×`). vs the fast `__gmpz_limbs_*` adapter, `blip_wire` wins every tested width from `8 B` through `33 B` (`0.614×–0.981×`, including `0.669× [0.65..0.68]` at `16 B` and `0.940× [0.93..0.96]` at `32 B`), while GMP with limb copies leads from `48 B` upward (`1.050×` at `48 B`, `1.146×` at `128 B`, `1.489×` at `256 B`).
+- **Division wire crossover (`resident_div_1core`, `UNBASELINED`)**: vs `mpz_import`/`mpz_export`, `blip_wire` wins `8–64 B` (`0.484×–0.931×`) and ties at `128 B` (`1.004×`). vs `__gmpz_limbs_*`, `blip_wire` wins `8 B` (`0.704× [0.66..0.71]`) and `16 B` (`0.889× [0.88..0.90]`), while GMP leads from `32 B` upward (`1.463×–3.311×`).
+
+### Modular inverse pool sensitivity (`cd7de1b`, assembly GMP)
+
+| Modulus | `32 pairs × 32` native (`resident_inv_1core`) | `1,024 pairs × 1` native (`resident_inv_fresh_1core`) | `1,024 pairs × 1` limb-wire |
+| ---: | ---: | ---: | ---: |
+| 128-bit (`16 B`) | **0.555×** `[0.55..0.56]` (`274.4` vs `495.3 ns`) | **0.684×** `[0.68..0.69]` (`606.1` vs `888.3 ns`) | **0.672×** `[0.67..0.68]` |
+| 192-bit (`24 B`) | **0.949×** `[0.94..0.96]` (`708.0` vs `747.8 ns`) | **0.918×** `[0.92..0.92]` (`1209.3` vs `1311.8 ns`) | **0.906×** `[0.90..0.91]` |
+| 256-bit (`32 B`) | **1.000×** `[0.98..1.02]` (near parity) | **0.948×** `[0.94..0.95]` (`1652.7` vs `1752.9 ns`) | **0.933×** `[0.93..0.94]` |
+
+At 128 bits, the native advantage survives across both pools (`1.80×` faster on `32×32`, `1.46×` faster on `1,024×1` on Threadripper 3990X; independent Zen 4 replication with `-march=native` tuned GMP saw `1.60×` shrink to `1.13×` while still winning 5/5 processes). Larger moduli (192–2048 bits) are sensitive to CPU and GMP build: `0.95×–1.06×` on Threadripper 3990X with nixpkgs GMP, vs `1.04×–1.49×` on Zen 4 with `-march=native` GMP.
+
+### Portable C GMP (`--disable-assembly`, `cd7de1b`)
+
+All three cohorts `UNBASELINED`:
+- **Native multiply**: **0.343×** `[0.34..0.35]` at 128 B (`202.5` vs `592.2 ns`, **2.92× faster**); wins `16 B–16 KiB` (`0.343×–0.719×`), near parity at `64 KiB` (`0.999×`).
+- **Native division**: wins `16 B` (`0.860×`) and `128 B–16 KiB` (`0.583×–0.936×`); `8 B` `1.055×`, `32–64 B` `1.287×–1.461×`.
+- **Native modular inverse**: wins every width `128–2048` bits (`0.423×–0.745×`, up to `2.36×` faster at 128-bit).
+
+**Scope limitation**: Disabling GMP assembly changes arithmetic kernels and potentially tuning tables as well as assembly usage. It establishes competitiveness against GMP's portable C kernels, not a controlled isolation of limb storage as the sole causal variable.
+
 ## Architectural finding: limbs vs BLIP byte storage
 
 - **Storage does not need limbs.** [storage_audit.zig](../../src/storage_audit.zig) enforces zero stored limb arrays (`[]u64`, `[N]u64`, `bytesAsSlice`) across every production arithmetic module. Every integer remains a contiguous signed BLIP byte sequence.
 - **CPU registers still operate on fixed machine widths.** Arithmetic loops read 8 bytes at a time via `std.mem.readInt(u64, ...)` (or 24-bit digits into 64-bit Goldilocks SIMD lanes) because CPU ALUs are fixed-width.
-- **Stored limbs are not why GMP-asm is faster.** In the full benchmark suite (`blip_mp_bench` vs `gmp_noasm_bench`), `blip_mp` beats portable C `gmp-noasm` (which *does* store `[]u64` limb arrays) by **1.3×–3.0×** across `add`, `sub`, `mul`, `divMod >= 2048b`, `powm`, and `invMod`, and matches or beats hand-written x86-64 assembly `gmp_bench` on `invMod` (**0.69×–1.04×** across 128–2048 bits). The remaining ~1.4×–2.5× native gap on `mul`/`div`/`powm` is primarily hand-written x86-64 `mulx`/`adcx`/`adox` assembly and Schönhage-Strassen FFT versus portable Zig/LLVM codegen and 10-byte canonical BLIP NTT slots.
+- **Resident size vs wire size.** `Mp` is a 72-byte struct in 64-bit builds (inline capacity plus metadata). Compact wire encodings do not by themselves prove lower resident memory usage than GMP; measure allocation and RSS separately for memory claims.
+- **Where the remaining native gap vs assembly GMP comes from.** Against portable C GMP (`--disable-assembly`), `blip_mp` wins across most tested widths on `mul`, `div`, and `invMod`, though disabling assembly changes kernels and tuning rather than isolating limb storage alone. Against hand-written x86-64 assembly GMP, `blip_mp` wins small signed `i64`-fitting arithmetic (`1.02×–1.98×`), 128-bit `invMod`, and short wire round-trips (`8–33 B` even against `__gmpz_limbs_*`), while native large `mul`/`div` remain `1.39×–3.37×` slower due to hand-tuned `mulx`/`adcx`/`adox` assembly, Schönhage-Strassen FFT, and 10-byte canonical BLIP NTT slots.
 
 ## Earlier historical baselines (preserved)
 

@@ -53,6 +53,7 @@ Zen 4 results do not describe the current revision.
 
 | Question | Evidence and reproduction commands |
 | --- | --- |
+| Where does current `blip_mp` (`cd7de1b`) beat or trail portable and assembly GMP? | [December 2026 verified audit](docs/plan_context/resident-arithmetic.md#verified-december-23-2026-audit-cd7de1b) and [sanitized summary](docs/benchmarks/resident/resident-audit-summary.json) |
 | How did BLIP storage affect the original implementation? | [September migration results](RESULTS.md) and [per-run history](BENCHMARK_RESULTS.md) |
 | How do current multiplication and division candidates compare with GMP? | [Matched comparisons and dispatch decisions](docs/plan_context/performance-follow-up.md) |
 | Do isolated reciprocal entry points avoid small-input regressions? | [November 2 results and limitations](docs/benchmarks/storage-aware/DISPATCH_ISOLATION.md#results-and-decision) |
