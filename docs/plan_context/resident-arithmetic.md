@@ -59,6 +59,15 @@ Compared to the `b10c691` verified 12-core baseline (`256.55 ms` / `90.78×` at 
 
 Compared to the `b10c691` verified 12-core baseline (`7.02 ms` / `10.65×` at 16,384 B), `de80dec` is **1.59×–3.95× faster**, and BLIP wire division beats GMP across **8 B–64 B** (`0.48×–0.94×`) and ties at **128 B** (`1.03×`).
 
+#### Verified 1-core `invMod` vs GMP-asm and portable C GMP (`--disable-assembly`) at `bfc3082`
+
+Sanitized summary: [resident-wins-summary.json](../benchmarks/resident/resident-wins-summary.json) (all four cohorts `UNBASELINED`, `CLOCK_PROCESS_CPUTIME_ID`):
+
+- **`resident_inv_1core` (`invMod` vs hand-written x86-64 assembly GMP)**: 16 B (128-bit) **320.08 ns vs 562.04 ns (`0.57×` native, `0.48×` wire)**; 24 B (192-bit) **`0.98×` native / `0.80×` wire**; beats GMP-asm on BLIP wire through **96 B (768-bit: `0.48×–0.98×`)**; stays within **`1.03×–1.09×` natively (`1.02×–1.04×` wire)** through 256 B (2048-bit).
+- **`resident_mul_noasm_1core` (multiply vs portable C GMP `--disable-assembly`)**: **`0.34×–0.69×` natively** across 16 B–16,384 B (up to **2.94× faster** natively at 128 B: `251.47 ns vs 659.38 ns`), **`0.25×–0.65×` on BLIP wire** across 8 B–16,384 B (up to **4.0× faster**), and `0.98×–1.10×` at 32 KB–128 KB.
+- **`resident_div_noasm_1core` (division vs portable C GMP `--disable-assembly`)**: **`0.58×–0.95×` natively** across 16 B and 128 B–16,384 B, and **`0.47×–0.91×` on BLIP wire across every tested size (8 B–16,384 B)**.
+- **`resident_inv_noasm_1core` (`invMod` vs portable C GMP `--disable-assembly`)**: **`0.44×–0.75×` natively** and **`0.42×–0.72×` on BLIP wire** across every tested size (128-bit to 2048-bit).
+
 ## Architectural finding: limbs vs BLIP byte storage
 
 - **Storage does not need limbs.** [storage_audit.zig](../../src/storage_audit.zig) enforces zero stored limb arrays (`[]u64`, `[N]u64`, `bytesAsSlice`) across every production arithmetic module. Every integer remains a contiguous signed BLIP byte sequence.

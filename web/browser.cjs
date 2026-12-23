@@ -19,7 +19,9 @@ async function verify(browser) {
   await page.goto(url);
   await result("305419896");
   assert.deepEqual(await page.locator(".bytes span").allTextContents(), ["84","78","56","34","12"]);
-  await ratio("1.93×");
+  // Default view highlights our 128 B portable C GMP win (0.34x = 2.9x faster).
+  await ratio("0.34×");
+  assert.equal(await page.locator(".win-card").count(), 4);
   // Each series must plot CPU time for BOTH methods.
   async function checkChart(count, blip, gmp) {
     const lines = await page.locator(".axes polyline").evaluateAll(elements =>
@@ -37,28 +39,43 @@ async function verify(browser) {
     assert.match(await page.locator(".readout").innerText(), /paired median/i);
     return lines;
   }
+  await checkChart(15,"251.47 ns","659.38 ns");
+  // Click headline win card #2: Wire multiply 16 B (0.35x vs GMP asm).
+  await page.locator(".win-card").nth(1).click();
+  await ratio("0.35×");
+  const wire = await checkChart(15,"28.46 ns","80.91 ns");
+  assert(wire[0][0][1]>wire[1][0][1]);
+  assert(wire[0][14][1]<wire[1][14][1]);
+  // Tab 3: Modular inverse vs GMP asm (0.57x at 16 B / 128-bit).
+  await page.locator(".tabs a").nth(2).click();
+  await ratio("0.57×");
+  await checkChart(9,"320.08 ns","562.04 ns");
+  // Tab 4: Wire division vs GMP asm (0.48x at 8 B).
+  await page.locator(".tabs a").nth(3).click();
+  await ratio("0.48×");
+  await checkChart(12,"56.76 ns","118.77 ns");
+  // Tab 5: Native multiply vs GMP asm.
+  await page.locator(".tabs a").nth(4).click();
+  await ratio("1.93×");
   await checkChart(15,"14.18 ns","7.44 ns");
   await page.locator(".steps a").first().click();
   await ratio("3.44×");
   await checkChart(15,"9.11 ms","2.65 ms");
-  await page.locator(".tabs a").nth(1).click();
-  await ratio("0.45×");
-  const wire = await checkChart(15,"27.99 ns","61.81 ns");
-  assert(wire[0][0][1]>wire[1][0][1]);
-  assert(wire[0][14][1]<wire[1][14][1]);
-  await page.locator(".tabs a").nth(2).click();
+  // Tab 6: Native division vs GMP asm (key: public).
+  await page.locator(".tabs a").nth(5).click();
   await ratio("2.11×");
   await checkChart(12,"44.40 ns","21.34 ns");
   await page.locator(".steps a").first().click();
   await ratio("3.22×");
   await checkChart(12,"1.78 ms","554.23 µs");
-  await page.locator(".tabs a").nth(3).click();
+  // Verify legacy historical links (#benchmarks/small/0 and #benchmarks/fft/7) still work.
+  await page.goto(url + "#benchmarks/small/0");
   await ratio("0.67×");
   const short = await checkChart(12,"25.38 ns","30.22 ns");
   assert(short[0][11][0]-short[0][10][0]<0.01, "4096 and 4097 must be adjacent");
   await page.locator(".dot").nth(10).click();
   await ratio("3.28×");
-  await page.locator(".tabs a").last().press("Enter");
+  await page.goto(url + "#benchmarks/fft/0");
   await ratio("6.41×");
   await checkChart(8,"2.02 ms","316.46 µs");
   assert.match(await page.locator(".note").innerText(), /forced/i);
