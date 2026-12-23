@@ -897,7 +897,7 @@ done:
 }
 
 // ======================================================================
-// NULL-argument matrix (fleet review 2026-06-01 + BDFN (Benevolent Dictator For Now)'s "full defensive"
+// NULL-argument matrix (fleet review 2026-06-01 + SCS (Senior Construct Swarmlord)'s "full defensive"
 // directive). Every export is now NULL-safe: a NULL required handle returns
 // a defined value, never a segfault. Status funcs -> BLIP_MP_ERR_NULL_HANDLE;
 // value-returning queries -> documented out-of-band sentinels (see header).

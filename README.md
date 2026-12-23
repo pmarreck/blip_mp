@@ -4,12 +4,30 @@
 
 [![Mechatron Prime CI](https://img.shields.io/endpoint?url=https%3A%2F%2Fthelio-nixos.tail66c90.ts.net%2Fbadges%2Fblip_mp.json&style=for-the-badge)](https://thelio-nixos.tail66c90.ts.net/mechatron-prime/)
 
-A pure-Zig arbitrary-precision arithmetic library built on BDFN (Benevolent Dictator For Now)'s
+A pure-Zig arbitrary-precision arithmetic library built on SCS (Senior Construct Swarmlord)'s
 [BLIP encoding](https://github.com/pmarreck/BLIP). Values use canonical,
-variable-length signed BLIP bytes. Small values stay inline; larger values use
-heap storage. GMP is used for testing and benchmarks, with no runtime dependency
-in the library. Build with [Nix](https://nixos.org/) and use the included `bp`
-calculator for exact decimal arithmetic:
+variable-length signed BLIP bytes with **zero stored limb arrays**. Small values
+stay inline; larger values use heap storage. GMP is used for testing and
+benchmarks, with no runtime dependency in the library.
+
+## Performance bottom line vs GMP (`cd7de1b`)
+
+Verified 1-core `CLOCK_PROCESS_CPUTIME_ID` medians across 5 processes on Linux
+x86-64 (AMD Ryzen Threadripper 3990X, Zig 0.16.0 `ReleaseFast`, GMP 6.3.0;
+[full audit](docs/plan_context/resident-arithmetic.md#verified-december-23-2026-audit-cd7de1b),
+[interactive charts](https://pmarreck.github.io/blip_mp/README.html)). Ratios
+are `blip_mp / GMP` (lower favors `blip_mp`):
+
+| Workload | Comparator | Result (`blip / GMP`) | Summary |
+| --- | --- | --- | --- |
+| Small signed `i64`-fitting arithmetic (`add`, `sub`, `mul`) | Assembly GMP | **0.51×–0.98×** | **1.69×–1.98× faster** on `add`, **1.71×–1.80×** on `mul`, **1.02×–1.27×** on `sub` (5/5 wins on all 21 groups; GMP leads `1.07×–1.34×` when products promote past `i64` into `i128`) |
+| Native multiply (`16 B–16 KiB`) & `invMod` (`128–2048b`) | Portable C GMP (`--disable-assembly`) | **0.34×–0.75×** | **Up to 2.92× faster** natively at 128 B mul (`0.34×`); native div wins 16 B and `128 B–16 KiB` (`0.58×–0.94×`) |
+| Short BLIP wire multiply (`8–33 B`) & div (`8–16 B`) | Assembly GMP (`__gmpz_limbs_*` copy) | **0.61×–0.98×** (mul), **0.70×–0.89×** (div) | **1.49× faster** at 16 B mul even against direct GMP limb copies (vs standard `mpz_import`/`export`, wins `8–257 B` mul at `0.25×–0.75×` and `8–64 B` div at `0.48×–0.93×`); GMP leads at `48 B+` mul / `32 B+` div with limb copies |
+| 128-bit modular inverse (`invMod`) | Assembly GMP | **0.56×** (32×32 pool), **0.68×** (1,024×1 pool) | **1.80× faster** on reused pool, **1.46× faster** on fresh 1,024-pair pool (larger moduli 192–2048b are CPU/build-sensitive: `0.95×–1.06×` here, `1.04×–1.49×` on Zen 4 tuned GMP) |
+| Native multi-byte multiply (`8 B–128 KiB`) & div (`8 B–16 KiB`) | Assembly GMP | **1.39×–3.37×** (mul), **1.36×–3.33×** (div) | Hand-written x86-64 assembly GMP still leads large resident arithmetic |
+
+Build with [Nix](https://nixos.org/) and use the included `bp` calculator for
+exact decimal arithmetic:
 
 ```bash
 git clone https://github.com/pmarreck/blip_mp
@@ -190,7 +208,7 @@ marked as untested. Execution status lives in [PLAN.md](PLAN.md).
 
 ## Acknowledgments
 
-- The [BLIP encoding spec](https://github.com/pmarreck/BLIP) by BDFN.
+- The [BLIP encoding spec](https://github.com/pmarreck/BLIP) by SCS.
 - GMP team for the reference implementation we cross-validate against.
 - Marco Bodrato and Alberto Zanoni for the Toom-3 interpolation formulas.
 

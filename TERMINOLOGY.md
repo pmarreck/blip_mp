@@ -16,7 +16,7 @@
 | Fully limbless | Byte-buffer arithmetic without stored limb arrays. FFT residues additionally carry canonical variable-length BLIP encodings; see docs/REPRESENTATION.md for the checked scope. |
 | mpn layer | GMP's low-level limb-array primitives. Linking these was an early alternative, superseded by independent arithmetic in the core. |
 
-The limb/chunk distinction follows BDFN (Benevolent Dictator For Now)'s May 16 terminology decision recorded
+The limb/chunk distinction follows SCS (Senior Construct Swarmlord)'s May 16 terminology decision recorded
 in the [legacy roadmap](docs/plan_context/legacy-roadmap.md#terminology-note-added-2026-05-16).
 
 ## Signedness and optional interoperability

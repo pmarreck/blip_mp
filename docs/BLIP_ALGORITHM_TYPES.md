@@ -1,6 +1,6 @@
 # BLIP algorithm types: investigation, not a format change
 
-BDFN (Benevolent Dictator For Now) proposed fixed-length or algorithm-defined integer types on September 27,
+SCS (Senior Construct Swarmlord) proposed fixed-length or algorithm-defined integer types on September 27,
 2026. This note evaluates them against the sibling BLIP specification at commit
 `5128c62`. Neither repository's wire format is changed by this experiment.
 
@@ -42,7 +42,7 @@ cannot distinguish two fields with different moduli.
 
 ## Scoped representative range: implemented without a format change
 
-BDFN's follow-up proposed restricting the existing encoding lengths within
+SCS's follow-up proposed restricting the existing encoding lengths within
 an algorithm. For `p=998244353`, storing `r+p` instead of the least nonnegative
 representative confines every value to `[p,2p)`. Every integer in that interval
 requires exactly four signed payload bytes. Field zero therefore has canonical

@@ -356,11 +356,11 @@ GMP's Toom-3 wins more than ours because their leaves ARE the hand-tuned `mpn_mu
 |---|---|---|
 | Scaffold | BLIP integer encoding from spec, build/test scripts, flake.nix | Foundation |
 | M1 | `Mp` bignum, signed canonical encoding, tier-0/1 add/sub/mul | First working impl |
-| M1.5 | Drop unsigned encoder duplicate (BDFN (Benevolent Dictator For Now)'s "we don't need both" insight) | Cleanup |
+| M1.5 | Drop unsigned encoder duplicate (SCS (Senior Construct Swarmlord)'s "we don't need both" insight) | Cleanup |
 | M1.6 (SBO) | Inline 24-byte buffer in `Mp` struct | Hypothesis validated: 1.68× over GMP at i64 |
 | M2 | Bench harness vs GMP | Found ourselves losing without SBO |
 | A | Immediate-range (0..127) fast paths in `Mp.setI64`/`getI64` | 2.18× over GMP at i64 immediate |
-| M3 | Tier 3 byte-direct arithmetic (no limbs!) — BDFN's key insight | Tier-3 add wired in |
+| M3 | Tier 3 byte-direct arithmetic (no limbs!) — SCS's key insight | Tier-3 add wired in |
 | M4-1 | Heap buffer reuse via `ensureHeapCapacity` | Halved tier-3 gap |
 | M4-2 | Sign-extended inline tail trick | 1.95-2.66× over GMP across i64 universe |
 | M4-3 | Tier 3 mul via byte-direct schoolbook with sign-magnitude | Mul correctness for any size |

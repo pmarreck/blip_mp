@@ -4,17 +4,17 @@ Completed PLAN.md items retired by plan-retire, oldest retirement first.
 
 ## Retired 2026-09-27
 
-- [x] [Current work (BDFN (Benevolent Dictator For Now), 2026-09-27)] Replace production limb-array storage with byte buffers; pass the storage audit and 13,053 GMP comparisons (done 2026-09-27 16:30 EDT).
-- [x] [Current work (BDFN, 2026-09-27)] BLIP-encode every stored FFT residue and twiddle; verify canonical encodings, transforms and allocation failure cleanup (done 2026-09-27 16:30 EDT).
-- [x] [Current work (BDFN, 2026-09-27)] Capture three-run ReleaseFast medians, forced FFT samples and hyperfine CPU/wall logs before and after migration (done 2026-09-27 16:37 EDT).
-- [x] [Documentation] Establish INTENT.md with BDFN's BLIP origin and size-dependent GMP framing; migrate terminology and preserve the roadmap history (done 2026-09-27 15:58 EDT; 95a9c3f).
-- [x] [Storage-aware optimization (BDFN, 2026-09-27 evening)] Specialize canonical BLIP residue storage for the FFT field; test tight capacity, every length boundary and poisoned padding, then measure codec and transform costs. (done 2026-09-27 19:57 EDT)
-- [x] [Storage-aware optimization (BDFN, 2026-09-27 evening)] Fuse FFT stages and avoid redundant zero/twiddle work where measured; preserve canonical BLIP for every stored intermediate and compare complete multiplication. (done 2026-09-27 19:57 EDT)
-- [x] [Current work (BDFN, 2026-09-27)] Update README, RESULTS and BENCHMARK_RESULTS; preserve historical results and flag regressions and unmatched buckets (done 2026-09-27 16:37 EDT).
-- [x] [Current work (BDFN, 2026-09-27)] Research GMP algorithms and SIMD; record verified gaps and untested BLIP experiments in docs/OPTIMIZATION_RESEARCH.md (done 2026-09-27 16:37 EDT).
-- [x] [Storage-aware optimization (BDFN, 2026-09-27 evening)] Inspect sibling BLIP reserved symbols and evaluate context-defined fixed-width types as a design proposal, without changing the format. (done 2026-09-27 19:57 EDT)
-- [x] [Storage-aware optimization (BDFN, 2026-09-27 evening)] Evaluate remaining research candidates for tighter packing, sparse transforms and truncated Montgomery work; retain measured null results and rank further experiments. (done 2026-09-27 20:09 EDT)
-- [x] [Storage-aware optimization (BDFN, 2026-09-27 evening)] Publish before/after evidence and update README, results, representation notes and optimization research; commit passing units of work. (done 2026-09-27 20:09 EDT)
+- [x] [Current work (SCS (Senior Construct Swarmlord), 2026-09-27)] Replace production limb-array storage with byte buffers; pass the storage audit and 13,053 GMP comparisons (done 2026-09-27 16:30 EDT).
+- [x] [Current work (SCS, 2026-09-27)] BLIP-encode every stored FFT residue and twiddle; verify canonical encodings, transforms and allocation failure cleanup (done 2026-09-27 16:30 EDT).
+- [x] [Current work (SCS, 2026-09-27)] Capture three-run ReleaseFast medians, forced FFT samples and hyperfine CPU/wall logs before and after migration (done 2026-09-27 16:37 EDT).
+- [x] [Documentation] Establish INTENT.md with SCS's BLIP origin and size-dependent GMP framing; migrate terminology and preserve the roadmap history (done 2026-09-27 15:58 EDT; 95a9c3f).
+- [x] [Storage-aware optimization (SCS, 2026-09-27 evening)] Specialize canonical BLIP residue storage for the FFT field; test tight capacity, every length boundary and poisoned padding, then measure codec and transform costs. (done 2026-09-27 19:57 EDT)
+- [x] [Storage-aware optimization (SCS, 2026-09-27 evening)] Fuse FFT stages and avoid redundant zero/twiddle work where measured; preserve canonical BLIP for every stored intermediate and compare complete multiplication. (done 2026-09-27 19:57 EDT)
+- [x] [Current work (SCS, 2026-09-27)] Update README, RESULTS and BENCHMARK_RESULTS; preserve historical results and flag regressions and unmatched buckets (done 2026-09-27 16:37 EDT).
+- [x] [Current work (SCS, 2026-09-27)] Research GMP algorithms and SIMD; record verified gaps and untested BLIP experiments in docs/OPTIMIZATION_RESEARCH.md (done 2026-09-27 16:37 EDT).
+- [x] [Storage-aware optimization (SCS, 2026-09-27 evening)] Inspect sibling BLIP reserved symbols and evaluate context-defined fixed-width types as a design proposal, without changing the format. (done 2026-09-27 19:57 EDT)
+- [x] [Storage-aware optimization (SCS, 2026-09-27 evening)] Evaluate remaining research candidates for tighter packing, sparse transforms and truncated Montgomery work; retain measured null results and rank further experiments. (done 2026-09-27 20:09 EDT)
+- [x] [Storage-aware optimization (SCS, 2026-09-27 evening)] Publish before/after evidence and update README, results, representation notes and optimization research; commit passing units of work. (done 2026-09-27 20:09 EDT)
 
 ## Retired 2026-10-14
 

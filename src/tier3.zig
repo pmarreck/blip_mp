@@ -827,7 +827,7 @@ pub fn mulMagnitudes(a: []const u8, b: []const u8, r: []u8) void {
 ///      (n word multiplications)
 ///   Total: n(n+1)/2 ≈ n²/2 word multiplications. ~50% reduction.
 ///
-/// BDFN (Benevolent Dictator For Now)'s insight: with blip_mp's byte-LE representation, the doubling in
+/// SCS (Senior Construct Swarmlord)'s insight: with blip_mp's byte-LE representation, the doubling in
 /// step 2 is essentially a "free" O(N) bit-shift over the data — GMP's
 /// chunks require the same shift cost, so this isn't a blip-vs-gmp lever
 /// per se, but it's a real cost reduction either way.

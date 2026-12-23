@@ -2,7 +2,7 @@
 
 ## Purpose and intended users
 
-BDFN (Benevolent Dictator For Now)'s sibling `../BLIP` project established a self-describing encoding for
+SCS (Senior Construct Swarmlord)'s sibling `../BLIP` project established a self-describing encoding for
 arbitrary-length integers without requiring GMP-style fixed-width limb arrays
 as their representation. `blip_mp` builds an independent arithmetic library on
 that encoding, keeping BLIP bytes as the canonical integer storage and working
@@ -21,7 +21,7 @@ Test whether this variable-length storage can reduce allocation, memory and
 serialization costs while matching or beating GMP in arithmetic performance.
 
 Recorded benchmarks already show wins over GMP at particular integer sizes and
-operations, alongside losses elsewhere. BDFN reaffirmed this size-dependent
+operations, alongside losses elsewhere. SCS reaffirmed this size-dependent
 framing on September 27, 2026. Establishing where the library is useful requires
 mapping those wins and losses on each target platform.
 
@@ -76,12 +76,12 @@ BLIP's base framing specification. Optional payload-convention documents can
 share that framing without reducing the current 0–127 immediate range.
 
 Eliminate all stored fixed-width limb arrays, including division scratch and
-FFT intermediates. BDFN reaffirmed this requirement on September 27, 2026,
+FFT intermediates. SCS reaffirmed this requirement on September 27, 2026,
 to demonstrate that BLIP storage is sufficient for the arithmetic. Reading byte buffers into
 register-sized chunks is compatible with this goal. The roadmap records remaining
 storage exceptions; calling the implementation fully limbless requires an audit.
 
-BDFN further specified that every stored FFT intermediate residue must itself
+SCS further specified that every stored FFT intermediate residue must itself
 have a canonical variable-length BLIP encoding, including twiddle factors and
 scratch values. This supersedes the May proposal to store fixed-width residues
 in byte buffers. Allocation capacity may exceed an encoding's length; temporary

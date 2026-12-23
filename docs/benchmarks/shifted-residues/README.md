@@ -4,7 +4,7 @@ Measured September 27, 2026, Linux 6.18.43 x86_64, AMD Threadripper 3990X,
 Zig 0.16.0 ReleaseFast. Baseline source: `eef46a4`, already using five-byte
 small-field slots and fused radix-4 stages. No BLIP specification change.
 
-BDFN (Benevolent Dictator For Now) proposed restricting the lengths available within an algorithm so that
+SCS (Senior Construct Swarmlord) proposed restricting the lengths available within an algorithm so that
 decoding could use fewer comparisons. The experiment chooses a modular
 representative range whose values all require the same canonical length.
 For `p=998244353`, encode `r+p` for each residue `0 <= r < p`. Every stored

@@ -456,7 +456,7 @@ with wide ADCS pipelines. **For our purposes, gmp-noasm == gmp-asm.**
      This explains the 4K+ mul gap entirely.
    - **Bookkeeping overhead:** Our `tier3Op` does header parses, scratch
      setup, canonicalLen, and result classification. GMP's mpz_t has the
-     metadata pre-cached and dispatches into specialised mpn_add_n with
+     metadata pre-cached and dispatches into specialized mpn_add_n with
      less ceremony. This explains the 128-2048 bit add gap.
 
 3. **The intrinsic BLIP-storage tax is small (~1-3 ns/op for header
@@ -472,7 +472,7 @@ Closing the remaining gaps doesn't need inline asm:
 - **Toom-Cook / Toom-4 / FFT mul** would close the 4K+ mul gap (purely
   algorithmic — no asm needed).
 - **Reducing bookkeeping in tier3Op** (more aggressive inlining,
-  size-specialised paths) would close the small-add gap.
+  size-specialized paths) would close the small-add gap.
 
 The "we should try inline asm someday" conclusion is wrong. On M-series
 at least, the gap is algorithmic.
@@ -732,7 +732,7 @@ Most production crypto uses 256-bit (Curve25519, Bitcoin), 2048-bit (RSA), or 40
 1. **Cache payload offset in `Mp`** + **direct write into r.heap_buf** — should drop the 128-512 bit slowdown from 3-4× to ~1.5-2×. Requires a layout strategy that doesn't trigger `std.mem.copyForwards`. ~1-2 hr.
 2. **Statistical bench harness** — `hyperfine` integration for proper N-run aggregation; current numbers are 3-run hand medians.
 3. **Tier 3 mul** at large sizes — schoolbook works but Karatsuba would help at >2048 bits. Not yet benched against GMP.
-4. **Investigate the 384-bit cliff** — peak slowdown (0.26×). Specialise the cascade for this size, or reorder chunk sizes.
+4. **Investigate the 384-bit cliff** — peak slowdown (0.26×). Specialize the cascade for this size, or reorder chunk sizes.
 5. **Cross-platform validation** — current numbers are aarch64-darwin (Apple M-series). x86_64 with AVX-512 might give different results.
 6. **C FFI header** for downstream consumers.
 7. **BLIP wire interop** — separate "unsigned BLIP" mode for round-tripping with strict-spec BLIP producers.
@@ -905,7 +905,7 @@ Tier 3 trails GMP by 3-4× at large sizes — within "matching" range per SPEC �
 - `heap_buf: []u8` — full allocation (`.len` = capacity)
 - `heap_used: usize` — current active length within heap_buf
 
-`setBytes` and `setI64` now call `ensureHeapCapacity(needed)` which only reallocates when `heap_buf.len < needed`. For workloads where the result size is stable (typical bench pattern), the very first `add` allocates and subsequent ops reuse the same buffer — no malloc/free per op. Growth strategy doubles cap on realloc to amortise.
+`setBytes` and `setI64` now call `ensureHeapCapacity(needed)` which only reallocates when `heap_buf.len < needed`. For workloads where the result size is stable (typical bench pattern), the very first `add` allocates and subsequent ops reuse the same buffer — no malloc/free per op. Growth strategy doubles cap on realloc to amortize.
 
 Struct grew from 64 → 72 bytes (still well within 2 cache lines; one cache line + 8-byte tail).
 
@@ -946,7 +946,7 @@ Heap reuse doesn't touch the inline path. Immediate bucket still ~1.65× over GM
 
 ### 2. Tier 3 gap halved at smaller large-sizes
 
-The malloc reuse hypothesis was correct. Per-op `result = a + b` with stable result size now does ZERO mallocs after the first call — the buffer is reused indefinitely. GMP does the same internally (`mpz_t._mp_d` reuse), so we're comparing apples-to-apples on allocator behaviour now.
+The malloc reuse hypothesis was correct. Per-op `result = a + b` with stable result size now does ZERO mallocs after the first call — the buffer is reused indefinitely. GMP does the same internally (`mpz_t._mp_d` reuse), so we're comparing apples-to-apples on allocator behavior now.
 
 ### 3. Remaining tier-3 gap (3.2× to 3.85×) is the inner-loop arithmetic
 
@@ -975,7 +975,7 @@ Heap reuse landed cleanly. Hypothesis is now validated AND the implementation is
 
 ### Changes since Run 3
 
-1. `Mp.add` and `Mp.sub` now route to tier 3 when either operand or result exceeds the i64 universe — no more `error.TierOverflow` for in-range cases. Tier 3 is implemented in pure Zig in `src/tier3.zig`, operating **directly on BLIP payload bytes** with no intermediate limb-array conversion. (Original instinct was to build/use limb arrays via `mpn_*`; BDFN (Benevolent Dictator For Now) pointed out this is unnecessary because the bytes already ARE the two's-complement value bit-for-bit.)
+1. `Mp.add` and `Mp.sub` now route to tier 3 when either operand or result exceeds the i64 universe — no more `error.TierOverflow` for in-range cases. Tier 3 is implemented in pure Zig in `src/tier3.zig`, operating **directly on BLIP payload bytes** with no intermediate limb-array conversion. (Original instinct was to build/use limb arrays via `mpn_*`; SCS (Senior Construct Swarmlord) pointed out this is unnecessary because the bytes already ARE the two's-complement value bit-for-bit.)
 2. Inner add/sub loop reads 8 bytes at a time as `u64` (LE) for chunked carry propagation — 8× fewer iterations than per-byte. Boundary chunks (where one operand's real bytes run out) and the final tail are handled per-byte. No separate "limbs" data structure; we reinterpret contiguous payload bytes through `readInt`/`writeInt`.
 3. Tier-3 dispatch in `Mp` allocates scratch buffers from a 1KB stack pool (covers operands ≤ 8192 bits); larger ones spill to the allocator.
 
@@ -1022,7 +1022,7 @@ Going from per-byte to chunked u64 cut tier-3 ns/op by 3-4× without changing th
 
 ### 3. The "no limbs" insight was correct
 
-BDFN's observation: "*why do we need limbs if we have a perfectly precise infinite length integer representation?*" — because the BLIP payload IS the two's-complement value, no conversion is needed. This:
+SCS's observation: "*why do we need limbs if we have a perfectly precise infinite length integer representation?*" — because the BLIP payload IS the two's-complement value, no conversion is needed. This:
 - Removed the unpack/repack round-trip that would have dominated small-tier-3 sizes
 - Simplified the code (no sign-magnitude dispatch — two's-complement add is uniform across sign combinations)
 - Preserved the spec's hypothesis #2 (contiguous, pointer-free representation) all the way through arithmetic

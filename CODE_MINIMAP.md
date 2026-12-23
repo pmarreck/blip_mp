@@ -26,7 +26,7 @@ Public Zig surface. Re-exports `encoding`, `bignum`, `tier3`, `fft`; aliases `Mp
 
 ### `src/encoding.zig` (289 lines)
 BLIP integer encoding restricted to **signed two's-complement** reading (per SPEC.md §Sign convention). One encoder, one decoder; the "where is the sign bit" question is settled by definition (high bit of high payload byte).
-- `Endian` enum (little/big payload endianness — BLIP permits per-value E bit; decoder honours both)
+- `Endian` enum (little/big payload endianness — BLIP permits per-value E bit; decoder honors both)
 - `Error` (BufferTooSmall, UnexpectedEndOfInput, OverlongEncoding)
 - `Decoded { value: i64, bytes_read, endian, is_sentinel }`
 - `minPayloadBytesSigned(i64)` — picks smallest L whose i(L*8) range contains value; 0 for immediate range
@@ -58,7 +58,7 @@ The `Mp` bignum type. **Representation 1a (SBO) + heap reuse + sign-extended inl
 - `Mp.hgcd(out_M, a, b, target_bits, allocator)` (M11.1) — half-GCD primitive. Reduces `(a, b)` until `bitLen(a') ≤ target_bits` (canonical use: `target_bits = bitLen(a) / 2`), outputting the accumulated reduction matrix in `out_M`. Iterative Lehmer-style with multi-precision matrix accumulation via `composeOuter`. Standalone — not in production. Validated as bit-for-bit equivalent to classical EEA reduction stepped to the same target threshold across {64..2048}-bit random pairs.
 - `Mp.hgcdRecursive(out_M, a, b, target_bits, allocator)` (M11.2.1) — TRULY recursive HGCD with multi-precision matrix entries. Phase 1: recurse on top n/2 bits, tryApply with rollback on gcd-invariant violation. Phase 2: classical EEA correction step if bitLen drop insufficient. Finish: bottoms out into iterative `hgcd`. Standalone — NOT in production due to architectural mismatch (see invMod docstring): without sub-quadratic mul, recursive HGCD's matrix-composition overhead exceeds Lehmer's; 8192-bit invMod ran 60× slower in trial wiring. Activation-ready building block for if/when FFT mul becomes production-viable. Cross-validated equivalent to iterative `hgcd` across {256..4096}-bit random pairs.
 - `Mp.invModHGCDRecursive(r, a, m)` (M11.2.1) — wraps `hgcdRecursive` in EEA Bezout-tracking outer loop. NOT in production (see above). Useful as a 3-way correctness oracle alongside `invModLehmer` and `invModHGCD` (all three impls now bit-equivalent across all tested sizes — independent triangulation for any future regression).
-- `setFromShiftedRight(out, src, shift_down)` (M11.2.1) — extracts top bits of a non-negative Mp into another Mp via byte-level shift. Used by recursion to materialise top-half-bits windows. General-purpose bit-window extraction primitive.
+- `setFromShiftedRight(out, src, shift_down)` (M11.2.1) — extracts top bits of a non-negative Mp into another Mp via byte-level shift. Used by recursion to materialize top-half-bits windows. General-purpose bit-window extraction primitive.
 
 **Internal helpers** (incomplete — see file):
 - `decodeInlineSmall` (single-LDR i64 read), `ensureHeapCapacity`
@@ -75,7 +75,7 @@ The `Mp` bignum type. **Representation 1a (SBO) + heap reuse + sign-extended inl
 - `Error sets`: `SetError`, `GetError`, `ArithError` (incl. `DivisionByZero`, `NotImplementedTier3`, `NegativeExponentNotSupported`)
 
 ### `src/tier3.zig` (4593 lines)
-Large-number arithmetic operating directly on BLIP payload bytes — no auxiliary limb-array conversion (BDFN (Benevolent Dictator For Now)'s "no limbs" insight). Pure-Zig, no GMP dep.
+Large-number arithmetic operating directly on BLIP payload bytes — no auxiliary limb-array conversion (SCS (Senior Construct Swarmlord)'s "no limbs" insight). Pure-Zig, no GMP dep.
 
 **BLIP / sign primitives**:
 - `Header { L, endian, bytes_consumed }`, `parseHeader`, `writeHeader` (supports L >= 32 with continuation varint)
@@ -149,7 +149,7 @@ Miller-Rabin probabilistic primality. `isProbablyPrime(rng, witnesses)` — siev
 `isqrt / isqrtRem / iroot / isPerfectSquare` via Newton iteration. Initial estimate from bitLen(n). Halts when iterates stop decreasing. Errors `NegativeOperand` for isqrt(n<0), `ZeroExponent` for iroot(_, 0). Odd-k roots of negative inputs are allowed (return negative root).
 
 ### `src/symbols.zig` (M13-B3)
-`jacobi(a, n) / legendre(a, p) / kronecker(a, n)`. Quadratic reciprocity recursion using bit-tricks for the (2/n) factor and (-1)^((a-1)(n-1)/4) for swap-flip. Kronecker generalises to all n (incl. negative, 0, 2). Result ∈ {-1, 0, +1}.
+`jacobi(a, n) / legendre(a, p) / kronecker(a, n)`. Quadratic reciprocity recursion using bit-tricks for the (2/n) factor and (-1)^((a-1)(n-1)/4) for swap-flip. Kronecker generalizes to all n (incl. negative, 0, 2). Result ∈ {-1, 0, +1}.
 
 ### `src/combinatorial.zig` (M13-B4)
 `factorial(out, n: u32)` — straightforward product loop. `binomial(out, n, k)` — symmetric reduction (use min(k, n-k)), repeated mul/div pattern. `fibonacci(out, n)` — fast-doubling identity: F(2k) = F(k)·(2·F(k+1) − F(k)), F(2k+1) = F(k)² + F(k+1)². Verified against fib(100) = 354224848179261915075.
