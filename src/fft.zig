@@ -2708,6 +2708,79 @@ pub inline fn goldMulMod_x2(a: @Vector(2, u64), b: @Vector(2, u64)) @Vector(2, u
 	return .{ goldMulMod(a[0], b[0]), goldMulMod(a[1], b[1]) };
 }
 
+const V4 = @Vector(4, u64);
+const V4Sh = @Vector(4, u6);
+const V4_P: V4 = @splat(GOLDILOCKS_P);
+const V4_EPS: V4 = @splat(GOLDILOCKS_EPSILON);
+const V4_MASK32: V4 = @splat(0xFFFF_FFFF);
+const V4_ZERO: V4 = @splat(0);
+const V4_SH32: V4Sh = @splat(32);
+
+/// 4-wide SIMD Goldilocks addition (a + b) mod p for lanes in [0, p).
+pub inline fn goldAddMod_x4(a: V4, b: V4) V4 {
+	const sum = a +% b;
+	const r0 = sum +% @select(u64, sum < a, V4_EPS, V4_ZERO);
+	return r0 +% @select(u64, r0 >= V4_P, V4_EPS, V4_ZERO);
+}
+
+/// 4-wide SIMD Goldilocks subtraction (a - b) mod p for lanes in [0, p).
+pub inline fn goldSubMod_x4(a: V4, b: V4) V4 {
+	const diff = a -% b;
+	return diff -% @select(u64, a < b, V4_EPS, V4_ZERO);
+}
+
+/// 4-wide SIMD Goldilocks multiplication (a * b) mod p via 32x32->64 lanes
+/// (maps to vpmuludq on AVX2) + branchless Solinas reduction.
+pub inline fn goldMulMod_x4(a: V4, b: V4) V4 {
+	const a_lo = a & V4_MASK32;
+	const a_hi = a >> V4_SH32;
+	const b_lo = b & V4_MASK32;
+	const b_hi = b >> V4_SH32;
+
+	const ll = a_lo *% b_lo;
+	const lh = a_lo *% b_hi;
+	const hl = a_hi *% b_lo;
+	const hh = a_hi *% b_hi;
+
+	const mid = (ll >> V4_SH32) +% (lh & V4_MASK32) +% (hl & V4_MASK32);
+	const x_lo = (ll & V4_MASK32) | (mid << V4_SH32);
+	const x_hi = hh +% (lh >> V4_SH32) +% (hl >> V4_SH32) +% (mid >> V4_SH32);
+
+	const x_hi_hi = x_hi >> V4_SH32;
+	const x_hi_lo = x_hi & V4_MASK32;
+	const d0 = x_lo -% x_hi_hi;
+	const t0 = d0 -% @select(u64, x_lo < x_hi_hi, V4_EPS, V4_ZERO);
+	const t1 = (x_hi_lo << V4_SH32) -% x_hi_lo;
+	const s0 = t0 +% t1;
+	const r0 = s0 +% @select(u64, s0 < t0, V4_EPS, V4_ZERO);
+	return r0 +% @select(u64, r0 >= V4_P, V4_EPS, V4_ZERO);
+}
+
+inline fn readV4(comptime Codec: type, buf: []const u8, idx: usize) V4 {
+	return .{
+		Codec.read(buf, idx),
+		Codec.read(buf, idx + 1),
+		Codec.read(buf, idx + 2),
+		Codec.read(buf, idx + 3),
+	};
+}
+
+inline fn readV4Strided(comptime Codec: type, buf: []const u8, base: usize, step: usize) V4 {
+	return .{
+		Codec.read(buf, base),
+		Codec.read(buf, base + step),
+		Codec.read(buf, base + 2 * step),
+		Codec.read(buf, base + 3 * step),
+	};
+}
+
+inline fn writeV4(comptime Codec: type, buf: []u8, idx: usize, v: V4) void {
+	Codec.write(buf, idx, v[0]);
+	Codec.write(buf, idx + 1, v[1]);
+	Codec.write(buf, idx + 2, v[2]);
+	Codec.write(buf, idx + 3, v[3]);
+}
+
 // ── Goldilocks correctness tests ────────────────────────────────────────────
 
 test "goldilocks: addMod identity laws" {
@@ -2716,6 +2789,32 @@ test "goldilocks: addMod identity laws" {
 	try testing.expectEqual(@as(u64, 5), goldAddMod(0, 5));
 	try testing.expectEqual(@as(u64, 0), goldAddMod(GOLDILOCKS_P - 1, 1));
 	try testing.expectEqual(GOLDILOCKS_P - 2, goldAddMod(GOLDILOCKS_P - 1, GOLDILOCKS_P - 1));
+}
+
+test "goldilocks: 4-wide SIMD add/sub/mul match scalar across boundaries and random inputs" {
+	const edges = [_]u64{ 0, 1, 2, 0xFFFF_FFFF, 0x1_0000_0000, GOLDILOCKS_P - 2, GOLDILOCKS_P - 1 };
+	var rng = std.Random.DefaultPrng.init(0x51D4_601D);
+	for (0..256) |i| {
+		var av: V4 = undefined;
+		var bv: V4 = undefined;
+		inline for (0..4) |lane| {
+			if (i < edges.len * edges.len) {
+				av[lane] = edges[(i + lane) % edges.len];
+				bv[lane] = edges[((i / edges.len) + lane) % edges.len];
+			} else {
+				av[lane] = rng.random().uintLessThan(u64, GOLDILOCKS_P);
+				bv[lane] = rng.random().uintLessThan(u64, GOLDILOCKS_P);
+			}
+		}
+		const add_v = goldAddMod_x4(av, bv);
+		const sub_v = goldSubMod_x4(av, bv);
+		const mul_v = goldMulMod_x4(av, bv);
+		inline for (0..4) |lane| {
+			try testing.expectEqual(goldAddMod(av[lane], bv[lane]), add_v[lane]);
+			try testing.expectEqual(goldSubMod(av[lane], bv[lane]), sub_v[lane]);
+			try testing.expectEqual(goldMulMod(av[lane], bv[lane]), mul_v[lane]);
+		}
+	}
 }
 
 test "goldilocks: subMod identity laws" {
@@ -2903,21 +3002,44 @@ fn goldNttForwardPairedInner(comptime Codec: type, comptime fused: bool, comptim
 			const quarter = m >> 2;
 			const step = (n / m) * (if (strided) stride else 1);
 			var base: usize = 0;
-			while (base < n) : (base += m) {
-				for (0..quarter) |j| {
-					const x0 = Codec.read(a, base + j);
-					const x1 = Codec.read(a, base + j + quarter);
-					const x2 = Codec.read(a, base + j + 2 * quarter);
-					const x3 = Codec.read(a, base + j + 3 * quarter);
-					const sum0 = goldAddMod(x0, x2);
-					const sum1 = goldAddMod(x1, x3);
-					const diff0 = goldMulMod(goldSubMod(x0, x2), Codec.read(twiddles, j * step));
-					const diff1 = goldMulMod(goldSubMod(x1, x3), Codec.read(twiddles, (j + quarter) * step));
-					const w2 = Codec.read(twiddles, 2 * j * step);
-					Codec.write(a, base + j, goldAddMod(sum0, sum1));
-					Codec.write(a, base + j + quarter, goldMulMod(goldSubMod(sum0, sum1), w2));
-					Codec.write(a, base + j + 2 * quarter, goldAddMod(diff0, diff1));
-					Codec.write(a, base + j + 3 * quarter, goldMulMod(goldSubMod(diff0, diff1), w2));
+			if (quarter >= 4) {
+				while (base < n) : (base += m) {
+					var j: usize = 0;
+					while (j < quarter) : (j += 4) {
+						const x0 = readV4(Codec, a, base + j);
+						const x1 = readV4(Codec, a, base + j + quarter);
+						const x2 = readV4(Codec, a, base + j + 2 * quarter);
+						const x3 = readV4(Codec, a, base + j + 3 * quarter);
+						const w1 = readV4Strided(Codec, twiddles, j * step, step);
+						const w1q = readV4Strided(Codec, twiddles, (j + quarter) * step, step);
+						const w2 = readV4Strided(Codec, twiddles, 2 * j * step, 2 * step);
+						const sum0 = goldAddMod_x4(x0, x2);
+						const sum1 = goldAddMod_x4(x1, x3);
+						const diff0 = goldMulMod_x4(goldSubMod_x4(x0, x2), w1);
+						const diff1 = goldMulMod_x4(goldSubMod_x4(x1, x3), w1q);
+						writeV4(Codec, a, base + j, goldAddMod_x4(sum0, sum1));
+						writeV4(Codec, a, base + j + quarter, goldMulMod_x4(goldSubMod_x4(sum0, sum1), w2));
+						writeV4(Codec, a, base + j + 2 * quarter, goldAddMod_x4(diff0, diff1));
+						writeV4(Codec, a, base + j + 3 * quarter, goldMulMod_x4(goldSubMod_x4(diff0, diff1), w2));
+					}
+				}
+			} else {
+				while (base < n) : (base += m) {
+					for (0..quarter) |j| {
+						const x0 = Codec.read(a, base + j);
+						const x1 = Codec.read(a, base + j + quarter);
+						const x2 = Codec.read(a, base + j + 2 * quarter);
+						const x3 = Codec.read(a, base + j + 3 * quarter);
+						const sum0 = goldAddMod(x0, x2);
+						const sum1 = goldAddMod(x1, x3);
+						const diff0 = goldMulMod(goldSubMod(x0, x2), Codec.read(twiddles, j * step));
+						const diff1 = goldMulMod(goldSubMod(x1, x3), Codec.read(twiddles, (j + quarter) * step));
+						const w2 = Codec.read(twiddles, 2 * j * step);
+						Codec.write(a, base + j, goldAddMod(sum0, sum1));
+						Codec.write(a, base + j + quarter, goldMulMod(goldSubMod(sum0, sum1), w2));
+						Codec.write(a, base + j + 2 * quarter, goldAddMod(diff0, diff1));
+						Codec.write(a, base + j + 3 * quarter, goldMulMod(goldSubMod(diff0, diff1), w2));
+					}
 				}
 			}
 			m >>= 1; // The loop update completes the two-stage advance.
@@ -2952,21 +3074,44 @@ fn goldNttInversePairedInner(comptime Codec: type, comptime fused: bool, comptim
 			const width = m * 2;
 			const step = (n / width) * (if (strided) stride else 1);
 			var base: usize = 0;
-			while (base < n) : (base += width) {
-				for (0..quarter) |j| {
-					const w2 = Codec.read(twiddles, 2 * j * step);
-					const x0 = Codec.read(a, base + j);
-					const x1 = goldMulMod(Codec.read(a, base + j + quarter), w2);
-					const x2 = Codec.read(a, base + j + 2 * quarter);
-					const x3 = goldMulMod(Codec.read(a, base + j + 3 * quarter), w2);
-					const sum0 = goldAddMod(x0, x1);
-					const diff0 = goldSubMod(x0, x1);
-					const sum1 = goldMulMod(goldAddMod(x2, x3), Codec.read(twiddles, j * step));
-					const diff1 = goldMulMod(goldSubMod(x2, x3), Codec.read(twiddles, (j + quarter) * step));
-					Codec.write(a, base + j, goldAddMod(sum0, sum1));
-					Codec.write(a, base + j + 2 * quarter, goldSubMod(sum0, sum1));
-					Codec.write(a, base + j + quarter, goldAddMod(diff0, diff1));
-					Codec.write(a, base + j + 3 * quarter, goldSubMod(diff0, diff1));
+			if (quarter >= 4) {
+				while (base < n) : (base += width) {
+					var j: usize = 0;
+					while (j < quarter) : (j += 4) {
+						const w2 = readV4Strided(Codec, twiddles, 2 * j * step, 2 * step);
+						const w1 = readV4Strided(Codec, twiddles, j * step, step);
+						const w1q = readV4Strided(Codec, twiddles, (j + quarter) * step, step);
+						const x0 = readV4(Codec, a, base + j);
+						const x1 = goldMulMod_x4(readV4(Codec, a, base + j + quarter), w2);
+						const x2 = readV4(Codec, a, base + j + 2 * quarter);
+						const x3 = goldMulMod_x4(readV4(Codec, a, base + j + 3 * quarter), w2);
+						const sum0 = goldAddMod_x4(x0, x1);
+						const diff0 = goldSubMod_x4(x0, x1);
+						const sum1 = goldMulMod_x4(goldAddMod_x4(x2, x3), w1);
+						const diff1 = goldMulMod_x4(goldSubMod_x4(x2, x3), w1q);
+						writeV4(Codec, a, base + j, goldAddMod_x4(sum0, sum1));
+						writeV4(Codec, a, base + j + 2 * quarter, goldSubMod_x4(sum0, sum1));
+						writeV4(Codec, a, base + j + quarter, goldAddMod_x4(diff0, diff1));
+						writeV4(Codec, a, base + j + 3 * quarter, goldSubMod_x4(diff0, diff1));
+					}
+				}
+			} else {
+				while (base < n) : (base += width) {
+					for (0..quarter) |j| {
+						const w2 = Codec.read(twiddles, 2 * j * step);
+						const x0 = Codec.read(a, base + j);
+						const x1 = goldMulMod(Codec.read(a, base + j + quarter), w2);
+						const x2 = Codec.read(a, base + j + 2 * quarter);
+						const x3 = goldMulMod(Codec.read(a, base + j + 3 * quarter), w2);
+						const sum0 = goldAddMod(x0, x1);
+						const diff0 = goldSubMod(x0, x1);
+						const sum1 = goldMulMod(goldAddMod(x2, x3), Codec.read(twiddles, j * step));
+						const diff1 = goldMulMod(goldSubMod(x2, x3), Codec.read(twiddles, (j + quarter) * step));
+						Codec.write(a, base + j, goldAddMod(sum0, sum1));
+						Codec.write(a, base + j + 2 * quarter, goldSubMod(sum0, sum1));
+						Codec.write(a, base + j + quarter, goldAddMod(diff0, diff1));
+						Codec.write(a, base + j + 3 * quarter, goldSubMod(diff0, diff1));
+					}
 				}
 			}
 			m <<= 1;
@@ -3399,27 +3544,47 @@ pub fn goldMulMagnitudesShifted24(
 	} else {
 		Codec.clear(pa_n[da * Codec.slot_bytes ..]);
 		goldNttForwardWithCodec(Codec, true, pa_n, tw_fwd_n);
+		const n_inv = goldInvMod(@intCast(N));
+		const n_inv_v4: V4 = @splat(n_inv);
 		if (squaring) {
-			for (0..N) |k| {
-				const v = Codec.read(pa_n, k);
-				Codec.write(pa_n, k, goldMulMod(v, v));
+			if (N >= 4) {
+				var k: usize = 0;
+				while (k < N) : (k += 4) {
+					const v = readV4(Codec, pa_n, k);
+					writeV4(Codec, pa_n, k, goldMulMod_x4(goldMulMod_x4(v, v), n_inv_v4));
+				}
+			} else {
+				for (0..N) |k| {
+					const v = Codec.read(pa_n, k);
+					Codec.write(pa_n, k, goldMulMod(goldMulMod(v, v), n_inv));
+				}
 			}
 		} else {
 			Codec.clear(pb_n[db * Codec.slot_bytes ..]);
 			goldNttForwardWithCodec(Codec, true, pb_n, tw_fwd_n);
-			for (0..N) |k| {
-				Codec.write(pa_n, k, goldMulMod(Codec.read(pa_n, k), Codec.read(pb_n, k)));
+			if (N >= 4) {
+				var k: usize = 0;
+				while (k < N) : (k += 4) {
+					const prod = goldMulMod_x4(readV4(Codec, pa_n, k), readV4(Codec, pb_n, k));
+					writeV4(Codec, pa_n, k, goldMulMod_x4(prod, n_inv_v4));
+				}
+			} else {
+				for (0..N) |k| {
+					Codec.write(pa_n, k, goldMulMod(goldMulMod(Codec.read(pa_n, k), Codec.read(pb_n, k)), n_inv));
+				}
 			}
 		}
 		goldNttInverseWithCodec(Codec, true, pa_n, tw_inv_n);
 	}
 
-	// Scale by N^-1 and carry-propagate 24-bit digits into out[0..need_byte_len].
-	const n_inv = goldInvMod(@intCast(N));
+	// Carry-propagate 24-bit digits into out[0..need_byte_len].
+	// (N^-1 scaling was already folded into the AVX2 pointwise loop when !use_tft.)
+	const n_inv_final = if (use_tft) goldInvMod(@intCast(N)) else @as(u64, 1);
 	var carry: u128 = 0;
 	var pos: usize = 0;
 	for (0..coefficients) |k| {
-		const coeff = goldMulMod(Codec.read(pa_n, k), n_inv);
+		const raw = Codec.read(pa_n, k);
+		const coeff = if (use_tft) goldMulMod(raw, n_inv_final) else raw;
 		carry += coeff;
 		if (pos < need_byte_len) {
 			out[pos] = @truncate(carry);

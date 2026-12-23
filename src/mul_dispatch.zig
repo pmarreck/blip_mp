@@ -17,13 +17,16 @@ pub const MulStrategy = enum {
 	fft_gold,
 };
 
+/// Crossover for 4-wide SIMD ShiftedGold 24-bit FFT over Toom-3.
+pub const GOLD_SHIFTED24_THRESHOLD: usize = 49152;
+
 /// Select the multiplication kernel from trimmed unsigned magnitude lengths.
 // @big_o {"function":"selectStrategy","id":"dispatch","n":"operand lengths","work":"threshold comparisons","model":"O(1)"}
 pub fn selectStrategy(a_len: usize, b_len: usize, has_fft_alloc: bool) MulStrategy {
 	if (a_len == 0 or b_len == 0) return .schoolbook;
 	const shorter = @min(a_len, b_len);
 	const longer = @max(a_len, b_len);
-	if (has_fft_alloc and shorter >= tier3.GOLD_FFT_THRESHOLD and a_len + b_len <= fft.GOLD_MAX_FFT_COMBINED_LEN) {
+	if (has_fft_alloc and shorter >= GOLD_SHIFTED24_THRESHOLD and shorter <= fft.GOLD_24BIT_MAX_SHORTER_BYTES and a_len + b_len <= fft.GOLD_MAX_FFT_COMBINED_LEN) {
 		return .fft_gold;
 	}
 	if (has_fft_alloc and a_len == b_len and a_len >= tier3.FFT_CRT_THRESHOLD and a_len + b_len <= fft.MAX_FFT_CRT_COMBINED_LEN) {
@@ -160,6 +163,7 @@ test "mul strategy classifies equal, near-equal, blocked and FFT shapes" {
 		.{ .a = 600, .b = 4096, .fft_ok = true, .want = .blocked_karatsuba },
 		.{ .a = 8192, .b = 2048, .fft_ok = true, .want = .blocked_toom3 },
 		.{ .a = 100, .b = 4096, .fft_ok = true, .want = .schoolbook },
+		.{ .a = 65536, .b = 65536, .fft_ok = true, .want = .fft_gold },
 		.{ .a = 131072, .b = 131072, .fft_ok = true, .want = .fft_gold },
 		.{ .a = 131072, .b = 131073, .fft_ok = true, .want = .fft_gold },
 		.{ .a = 131072, .b = 131072, .fft_ok = false, .want = .toom3 },

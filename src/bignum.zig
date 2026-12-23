@@ -647,18 +647,19 @@ pub const Mp = struct {
 			const b_neg = b.cached_sign < 0;
 			const a_mag = loadMagU128FromPay(a.payload(), a.cached_sign, a_mlen);
 			const b_mag = loadMagU128FromPay(b.payload(), b.cached_sign, b_mlen);
-			var q_mag: u128 = undefined;
-			var r_mag: u128 = undefined;
-			if (b_mlen <= 8) {
-				const res = div_fast.divModU128ByU64(a_mag, @intCast(b_mag));
-				q_mag = res.q;
-				r_mag = res.r;
-			} else {
-				q_mag = a_mag / b_mag;
-				r_mag = a_mag % b_mag;
-			}
-			if (q_mag == 0) storeZeroInline(q) else storeMagU128Inline(q, q_mag, a_neg != b_neg);
-			if (r_mag == 0) storeZeroInline(rem) else storeMagU128Inline(rem, r_mag, a_neg);
+			const res = div_fast.divModU128(a_mag, b_mag);
+			if (res.q == 0) storeZeroInline(q) else storeMagU128Inline(q, res.q, a_neg != b_neg);
+			if (res.r == 0) storeZeroInline(rem) else storeMagU128Inline(rem, res.r, a_neg);
+			return;
+		}
+		if (a_mlen <= 32 and b_mlen <= 32) {
+			const a_neg = a.cached_sign < 0;
+			const b_neg = b.cached_sign < 0;
+			const a_mag = loadMagU256FromPay(a.payload(), a.cached_sign, a_mlen);
+			const b_mag = loadMagU256FromPay(b.payload(), b.cached_sign, b_mlen);
+			const res = div_fast.divModU256(a_mag, b_mag);
+			if (res.q == 0) storeZeroInline(q) else try storeMagU256(q, res.q, a_neg != b_neg);
+			if (res.r == 0) storeZeroInline(rem) else try storeMagU256(rem, res.r, a_neg);
 			return;
 		}
 		try tier3DivModOp(reciprocal, q, rem, a, b);
@@ -4397,6 +4398,41 @@ inline fn storeMagU128Inline(r: *Mp, mag: u128, result_neg: bool) void {
 	r.cached_pay_off = 1;
 	r.cached_pay_len = @intCast(pay_len);
 	r.cached_sign = if (result_neg) -1 else 1;
+}
+
+inline fn loadMagU256FromPay(pay: []const u8, sign: i8, mlen: usize) u256 {
+	std.debug.assert(mlen >= 1 and mlen <= 32);
+	if (sign > 0 and mlen == 32) return std.mem.readInt(u256, pay[0..32], .little);
+	var tmp: [32]u8 = if (sign < 0) @splat(0xFF) else @splat(0x00);
+	@memcpy(tmp[0..mlen], pay[0..mlen]);
+	const v = std.mem.readInt(u256, &tmp, .little);
+	return if (sign < 0) 0 -% v else v;
+}
+
+inline fn storeMagU256(r: *Mp, mag: u256, result_neg: bool) ArithError!void {
+	std.debug.assert(mag != 0);
+	if (mag <= std.math.maxInt(u128)) {
+		storeMagU128Inline(r, @truncate(mag), result_neg);
+		return;
+	}
+	const mag_len: usize = (256 - @as(usize, @clz(mag)) + 7) >> 3;
+	var pay_buf: [33]u8 = undefined;
+	var pay_len: usize = mag_len;
+	if (result_neg) {
+		const neg_val: u256 = 0 -% mag;
+		std.mem.writeInt(u256, pay_buf[0..32], neg_val, .little);
+		if ((pay_buf[mag_len - 1] & 0x80) == 0) {
+			pay_buf[mag_len] = 0xFF;
+			pay_len = mag_len + 1;
+		}
+	} else {
+		std.mem.writeInt(u256, pay_buf[0..32], mag, .little);
+		if ((pay_buf[mag_len - 1] & 0x80) != 0) {
+			pay_buf[mag_len] = 0x00;
+			pay_len = mag_len + 1;
+		}
+	}
+	try writeMpFromPayload(r, pay_buf[0..pay_len]);
 }
 
 /// Single u64 × u64 -> u128 fast path for magnitudes <= 8 bytes (including 9-byte positive payloads).

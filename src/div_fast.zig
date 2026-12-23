@@ -185,6 +185,217 @@ pub fn divModSingleU64Fast(a: []u8, a_len: usize, b: u64) struct { q_len: usize,
 	return .{ .q_len = n, .rem = r };
 }
 
+/// Moller-Granlund Algorithm 3: exact floor((2^192 - 1) / (d1*2^64 + d0)) - 2^64
+/// for normalized 2-word divisor d1 >= 2^63.
+pub inline fn invert3by2(d1: u64, d0: u64) u64 {
+	var v = invertChunkFast(d1);
+	var p = d1 *% v;
+	p +%= d0;
+	if (p < d0) {
+		v -%= 1;
+		if (p >= d1) {
+			v -%= 1;
+			p -%= d1;
+		}
+		p -%= d1;
+	}
+	const t: u128 = @as(u128, v) * @as(u128, d0);
+	const t_hi: u64 = @truncate(t >> 64);
+	const t_lo: u64 = @truncate(t);
+	p +%= t_hi;
+	if (p < t_hi) {
+		v -%= 1;
+		if (p > d1 or (p == d1 and t_lo >= d0)) {
+			v -%= 1;
+		}
+	}
+	return v;
+}
+
+pub const Div3By2Result = struct { q: u64, r1: u64, r0: u64 };
+
+/// Moller-Granlund Algorithm 5: exact 3-by-2 division (n2,n1,n0) / (d1,d0)
+/// for normalized d1 >= 2^63, (n2,n1) < (d1,d0), and v = invert3by2(d1, d0).
+pub inline fn div3by2(n2: u64, n1: u64, n0: u64, d1: u64, d0: u64, v: u64) Div3By2Result {
+	const q_prod: u128 = @as(u128, v) * @as(u128, n2) + ((@as(u128, n2) << 64) | @as(u128, n1));
+	var q1: u64 = @truncate(q_prod >> 64);
+	const q0: u64 = @truncate(q_prod);
+	var r1: u64 = n1 -% (q1 *% d1);
+	const t: u128 = @as(u128, d0) * @as(u128, q1);
+	const d: u128 = (@as(u128, d1) << 64) | @as(u128, d0);
+	var r: u128 = ((@as(u128, r1) << 64) | @as(u128, n0)) -% t -% d;
+	q1 +%= 1;
+	r1 = @truncate(r >> 64);
+	if (r1 >= q0) {
+		q1 -%= 1;
+		r +%= d;
+	}
+	if (r >= d) {
+		q1 +%= 1;
+		r -%= d;
+	}
+	return .{ .q = q1, .r1 = @truncate(r >> 64), .r0 = @truncate(r) };
+}
+
+/// Exact u128 / u128 without __udivti3 (for b > u64).
+pub inline fn divModU128(a: u128, b: u128) struct { q: u128, r: u128 } {
+	std.debug.assert(b != 0);
+	if (a < b) return .{ .q = 0, .r = a };
+	if (b <= std.math.maxInt(u64)) {
+		const res = divModU128ByU64(a, @truncate(b));
+		return .{ .q = res.q, .r = res.r };
+	}
+	const b_hi: u64 = @truncate(b >> 64);
+	const shift: u6 = @intCast(@clz(b_hi));
+	const d: u128 = b << shift;
+	const d1: u64 = @truncate(d >> 64);
+	const d0: u64 = @truncate(d);
+	const v = invert3by2(d1, d0);
+	const a_wide: u192 = @as(u192, a) << shift;
+	const res = div3by2(@truncate(a_wide >> 128), @truncate(a_wide >> 64), @truncate(a_wide), d1, d0, v);
+	return .{ .q = res.q, .r = ((@as(u128, res.r1) << 64) | res.r0) >> shift };
+}
+
+/// Register-resident exact u256 / u256 using Moller-Granlund div2by1 and div3by2
+/// (zero __udivti3, zero Knuth buffer setup).
+// @big_o {"function":"divModU256","id":"div256","n":"constant 256-bit dividend","work":"at most 4 reciprocal steps","model":"O(1)"}
+pub fn divModU256(a: u256, b: u256) struct { q: u256, r: u256 } {
+	std.debug.assert(b != 0);
+	if (a < b) return .{ .q = 0, .r = a };
+	if (a <= std.math.maxInt(u128)) {
+		const res = divModU128(@truncate(a), @truncate(b));
+		return .{ .q = res.q, .r = res.r };
+	}
+
+	if (b <= std.math.maxInt(u64)) {
+		const b64: u64 = @truncate(b);
+		const shift: u6 = @intCast(@clz(b64));
+		const d: u64 = b64 << shift;
+		const v = invertChunkFast(d);
+		const a_norm: u320 = @as(u320, a) << shift;
+		const n4: u64 = @truncate(a_norm >> 256);
+		const n3: u64 = @truncate(a_norm >> 192);
+		const n2: u64 = @truncate(a_norm >> 128);
+		const n1: u64 = @truncate(a_norm >> 64);
+		const n0: u64 = @truncate(a_norm);
+		const s3 = div2by1(n4, n3, d, v);
+		const s2 = div2by1(s3.r, n2, d, v);
+		const s1 = div2by1(s2.r, n1, d, v);
+		const s0 = div2by1(s1.r, n0, d, v);
+		const q: u256 = (@as(u256, s3.q) << 192) | (@as(u256, s2.q) << 128) | (@as(u256, s1.q) << 64) | s0.q;
+		return .{ .q = q, .r = s0.r >> shift };
+	}
+
+	if (b <= std.math.maxInt(u128)) {
+		const b128: u128 = @truncate(b);
+		const b_hi: u64 = @truncate(b128 >> 64);
+		const shift: u6 = @intCast(@clz(b_hi));
+		const d: u128 = b128 << shift;
+		const d1: u64 = @truncate(d >> 64);
+		const d0: u64 = @truncate(d);
+		const v = invert3by2(d1, d0);
+		const a_norm: u320 = @as(u320, a) << shift;
+		const n4: u64 = @truncate(a_norm >> 256);
+		const n3: u64 = @truncate(a_norm >> 192);
+		const n2: u64 = @truncate(a_norm >> 128);
+		const n1: u64 = @truncate(a_norm >> 64);
+		const n0: u64 = @truncate(a_norm);
+		const s2: Div3By2Result = if (n4 == 0 and (n3 < d1 or (n3 == d1 and n2 < d0)))
+			.{ .q = 0, .r1 = n3, .r0 = n2 }
+		else
+			div3by2(n4, n3, n2, d1, d0, v);
+		const s1 = div3by2(s2.r1, s2.r0, n1, d1, d0, v);
+		const s0 = div3by2(s1.r1, s1.r0, n0, d1, d0, v);
+		const q: u256 = (@as(u256, s2.q) << 128) | (@as(u256, s1.q) << 64) | s0.q;
+		const r: u128 = ((@as(u128, s0.r1) << 64) | s0.r0) >> shift;
+		return .{ .q = q, .r = r };
+	}
+
+	const b3: u64 = @truncate(b >> 192);
+	if (b3 == 0) {
+		// 3-word divisor (129..192 bits), quotient fits in u128 (<= 2 words).
+		const b2: u64 = @truncate(b >> 128);
+		const shift: u6 = @intCast(@clz(b2));
+		const b_norm: u256 = b << shift;
+		const d2: u64 = @truncate(b_norm >> 128);
+		const d1: u64 = @truncate(b_norm >> 64);
+		const v = invert3by2(d2, d1);
+		const a_norm: u320 = @as(u320, a) << shift;
+		const n4: u64 = @truncate(a_norm >> 256);
+		const n3: u64 = @truncate(a_norm >> 192);
+		const n2: u64 = @truncate(a_norm >> 128);
+		const n1: u64 = @truncate(a_norm >> 64);
+		const n0: u64 = @truncate(a_norm);
+
+		const u_hi: u256 = (@as(u256, n4) << 192) | (@as(u256, n3) << 128) | (@as(u256, n2) << 64) | n1;
+		var q1: u64 = 0;
+		var rem_hi: u256 = u_hi;
+		if (u_hi >= b_norm) {
+			q1 = div3by2(n4, n3, n2, d2, d1, v).q;
+			var p1: u256 = @as(u256, q1) * b_norm;
+			while (p1 > u_hi) {
+				q1 -= 1;
+				p1 -= b_norm;
+			}
+			rem_hi = u_hi - p1;
+			if (rem_hi >= b_norm) {
+				q1 += 1;
+				rem_hi -= b_norm;
+			}
+		}
+
+		const u_lo: u256 = (rem_hi << 64) | n0;
+		var q0: u64 = 0;
+		var rem_lo: u256 = u_lo;
+		if (u_lo >= b_norm) {
+			const m3: u64 = @truncate(rem_hi >> 128);
+			const m2: u64 = @truncate(rem_hi >> 64);
+			const m1: u64 = @truncate(rem_hi);
+			q0 = if (m3 == d2 and m2 >= d1)
+				std.math.maxInt(u64)
+			else
+				div3by2(m3, m2, m1, d2, d1, v).q;
+			var p0: u256 = @as(u256, q0) * b_norm;
+			while (p0 > u_lo) {
+				q0 -= 1;
+				p0 -= b_norm;
+			}
+			rem_lo = u_lo - p0;
+			if (rem_lo >= b_norm) {
+				q0 += 1;
+				rem_lo -= b_norm;
+			}
+		}
+		return .{ .q = (@as(u256, q1) << 64) | q0, .r = rem_lo >> shift };
+	}
+
+	// 4-word divisor (193..256 bits), quotient fits in u64.
+	const shift: u6 = @intCast(@clz(b3));
+	const b_norm: u256 = b << shift;
+	const d3: u64 = @truncate(b_norm >> 192);
+	const d2: u64 = @truncate(b_norm >> 128);
+	const v = invert3by2(d3, d2);
+	const a_norm: u320 = @as(u320, a) << shift;
+	const n4: u64 = @truncate(a_norm >> 256);
+	const n3: u64 = @truncate(a_norm >> 192);
+	const n2: u64 = @truncate(a_norm >> 128);
+	var q0: u64 = if (n4 == d3 and n3 >= d2)
+		std.math.maxInt(u64)
+	else
+		div3by2(n4, n3, n2, d3, d2, v).q;
+	var prod: u320 = @as(u320, q0) * @as(u320, b_norm);
+	while (prod > a_norm) {
+		q0 -= 1;
+		prod -= b_norm;
+	}
+	var rem_norm: u320 = a_norm - prod;
+	if (rem_norm >= b_norm) {
+		q0 += 1;
+		rem_norm -= b_norm;
+	}
+	return .{ .q = q0, .r = @truncate(rem_norm >> shift) };
+}
+
 /// Public Burnikel-Ziegler integration policy. Checks divisor width and
 /// quotient-length gap BEFORE touching the B-Z arena or copying magnitudes,
 /// eliminating the ~26% short-quotient regression on small gaps.
@@ -260,4 +471,46 @@ test "shouldUseBurnikelZiegler guards short quotients before arena dispatch" {
 	try testing.expect(!shouldUseBurnikelZiegler(8192 + 8, 8192));
 	try testing.expect(shouldUseBurnikelZiegler(16384, 8192));
 	try testing.expect(!shouldUseBurnikelZiegler(8192, 6143));
+}
+
+test "invert3by2, div3by2, and divModU256 match exact arithmetic across all limb classes" {
+	// Edge case: u2 == d1, u1 == d0 - 1, u0 == maxInt(u64) -> quotient == maxInt(u64).
+	const d_edges = [_][2]u64{
+		.{ @as(u64, 1) << 63, 0 },
+		.{ @as(u64, 1) << 63, 1 },
+		.{ @as(u64, 1) << 63, std.math.maxInt(u64) },
+		.{ std.math.maxInt(u64), 0 },
+		.{ std.math.maxInt(u64), 1 },
+		.{ std.math.maxInt(u64), std.math.maxInt(u64) },
+		.{ 0x8000_0000_0000_0001, 0xFFFF_FFFF_FFFF_FFFF },
+	};
+	for (d_edges) |dp| {
+		const d1 = dp[0];
+		const d0 = dp[1];
+		const v = invert3by2(d1, d0);
+		const d_wide: u192 = (@as(u192, d1) << 64) | d0;
+		const exact_v: u64 = @intCast((std.math.maxInt(u192) / d_wide) - (@as(u192, 1) << 64));
+		try testing.expectEqual(exact_v, v);
+		if (d0 > 0) {
+			const got = div3by2(d1, d0 - 1, std.math.maxInt(u64), d1, d0, v);
+			const num: u192 = (@as(u192, d1) << 128) | (@as(u192, d0 - 1) << 64) | std.math.maxInt(u64);
+			try testing.expectEqual(@as(u64, @intCast(num / d_wide)), got.q);
+			try testing.expectEqual(@as(u128, @intCast(num % d_wide)), (@as(u128, got.r1) << 64) | got.r0);
+		}
+	}
+
+	// Exhaustive randomized coverage across all 4 divisor word-count classes (1..4 words).
+	var rng = std.Random.DefaultPrng.init(0xD256_9999);
+	for (0..8000) |iter| {
+		const b_bits: u9 = @intCast(1 + (iter % 256));
+		const a_bits: u9 = @intCast(1 + ((iter * 37) % 256));
+		const b_mask: u256 = if (b_bits == 256) std.math.maxInt(u256) else (@as(u256, 1) << @intCast(b_bits)) - 1;
+		const a_mask: u256 = if (a_bits == 256) std.math.maxInt(u256) else (@as(u256, 1) << @intCast(a_bits)) - 1;
+		var b: u256 = rng.random().int(u256) & b_mask;
+		if (b == 0) b = 1;
+		const a: u256 = rng.random().int(u256) & a_mask;
+		const got = divModU256(a, b);
+		try testing.expectEqual(a, got.q * b + got.r);
+		try testing.expect(got.r < b);
+	}
 }
