@@ -37,7 +37,7 @@ performance claims or starting an unbounded benchmark campaign.
 ## Verified immediate-add probe, October 27, 2026
 
 `./bm --verified-add` delegates to the pinned shared performance engine through
-the Nix development environment. `profiling.json` declares mixed, immediate-only
+the Nix development environment. `profiling/profiling.json` declares mixed, immediate-only
 and promoted-only result fixtures, each measured in separate 1-core and 12-core
 affinity cohorts. The kernel is single-threaded in both cohorts. Each case starts
 five fresh processes, each with 250,000 warmup additions and five timed samples of
@@ -119,7 +119,7 @@ placement remain hypotheses. Sequential fixture runs also confound result-width
 comparisons with changes in host load. No GMP comparison was run in this campaign.
 
 External observation IDs use prefix `blip-mp-add-20261028T0132Z-` plus each
-case name in `profiling.json`. Their recorded source digest is
+case name in `profiling/profiling.json`. Their recorded source digest is
 `683afef6e9eaee85aa17c55da737e4aebe422730121dde979046faaa780ddf21`.
 The next diagnostic should collect cycle/instruction evidence and interleave
 fixtures, rather than approve these noisy observations or loosen the policy.
@@ -241,7 +241,7 @@ The five division timing tests are still pending migration. Expensive correctnes
 cases remain in the complete suite; their coverage has not been reduced to meet
 a timing target.
 
-`./bm --verified-inverse` runs `profiling-inverse.json` through the shared engine.
+`./bm --verified-inverse` runs `profiling/profiling-inverse.json` through the shared engine.
 It defines one-CPU and 12-CPU affinity cohorts for each of the four algorithms,
 with five fresh processes, five samples per width and the historical iteration
 counts. Fixture construction and GMP inversion happen before timing. Each
@@ -294,7 +294,7 @@ Algorithms ran in separate cases, so host variation limits comparisons.
 | Stein | 12 | 8171.44 | 2 | Unbaselined |
 
 All widths and samples are retained in external observations with prefix
-`blip-mp-inverse-20261028T0249Z-` and the case names in `profiling-inverse.json`.
+`blip-mp-inverse-20261028T0249Z-` and the case names in `profiling/profiling-inverse.json`.
 The source digest stayed
 `f3ef329623ba01cb7ca7cd5aa667655eb96e455df23c1dd3aa428014860b1708`.
 GMP supplied correctness results outside timing; this campaign did not measure
@@ -425,7 +425,7 @@ input-buffer resets and an optimizer barrier. They cannot be substituted for
 the former unchecked unit-test timings. The two single-divisor cases have
 different divisors; their ratio is not an isolated kernel comparison.
 
-`profiling-division.json` declares separate one-CPU and 12-CPU affinity cohorts,
+`profiling/profiling-division.json` declares separate one-CPU and 12-CPU affinity cohorts,
 five fresh processes and five samples per fixture. Batch sizes are explicit:
 20,000 byte-base divisions; 100,000/50,000/20,000 chunk-reading divisions at
 the three widths; and 200,000/500,000 single-byte/single-chunk divisions.

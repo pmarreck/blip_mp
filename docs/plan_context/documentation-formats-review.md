@@ -37,7 +37,7 @@ Proposed replacement when metadata editing is in scope:
   This review changes neither their interpretation nor their output.
 - `bp` has no persistent preferences or session-state files to split. Adding
   configuration files or a PB JSON codec would add an unused interface.
-- `profiling*.json` implements the shared engine's versioned
+- `profiling/profiling*.json` implements the shared engine's versioned
   `performance-project/v1` contract. Probes serialize ordinary JSON snapshots
   with `performance-measurement/v1`. Preserve those external formats.
 - Committed `.json` result summaries are snapshots. `.jsonl` summaries already

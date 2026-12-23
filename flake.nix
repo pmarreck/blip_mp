@@ -233,9 +233,9 @@
 					} ''
 						# All fixture writes stay inside this derivation's sandbox.
 						mkdir -p fixture/src/nested fixture/tests/unit fixture/include fixture/cli \
-							fixture/docs fixture/src-other fixture/.zig-cache
+							fixture/docs fixture/profiling fixture/src-other fixture/.zig-cache
 						for file in build.zig build.zig.zon src/core.zig src/nested/new.zig \
-							tests/unit/new.zig include/api.h cli/main.c README.md profiling.json \
+							tests/unit/new.zig include/api.h cli/main.c README.md profiling/profiling.json \
 							docs/report.json src-other/decoy.zig .zig-cache/object.o build.zig.bak; do
 							printf '%s\n' fixture > "fixture/$file"
 						done
@@ -335,7 +335,7 @@
 						chmod +x bin/nix
 						export ARGV="$PWD/argv"
 						PATH="$PWD/bin:$PATH" bash ${./bm} --verified-inverse --seed 0 > stdout 2> stderr
-						printf '%s\n' develop -c performance-profile run --config profiling-inverse.json --mode bm --seed 0 > expected
+						printf '%s\n' develop -c performance-profile run --config profiling/profiling-inverse.json --mode bm --seed 0 > expected
 						cmp expected argv
 						test ! -s stdout
 						test ! -s stderr
@@ -428,7 +428,7 @@
 						chmod +x bin/nix
 						export ARGV="$PWD/argv"
 						PATH="$PWD/bin:$PATH" bash ${./bm} --verified-division --seed 0 > stdout 2> stderr
-						printf '%s\n' develop -c performance-profile run --config profiling-division.json --mode bm --seed 0 > expected
+						printf '%s\n' develop -c performance-profile run --config profiling/profiling-division.json --mode bm --seed 0 > expected
 						cmp expected argv
 						test ! -s stdout
 						test ! -s stderr
@@ -621,7 +621,7 @@
 						chmod +x bin/nix
 						export ARGV="$PWD/argv"
 						PATH="$PWD/bin:$PATH" bash ${./bm} --verified-multiplication --seed 0 > stdout 2> stderr
-						printf '%s\n' develop -c performance-profile run --config profiling-multiplication.json --mode bm --seed 0 > expected
+						printf '%s\n' develop -c performance-profile run --config profiling/profiling-multiplication.json --mode bm --seed 0 > expected
 						cmp expected argv
 						test ! -s stdout
 						test ! -s stderr
@@ -701,7 +701,7 @@
 						chmod +x bin/nix
 						export ARGV="$PWD/argv"
 						PATH="$PWD/bin:$PATH" bash ${./bm} --verified-powm --seed 0 > stdout 2> stderr
-						printf '%s\n' develop -c performance-profile run --config profiling-powm.json --mode bm --seed 0 > expected
+						printf '%s\n' develop -c performance-profile run --config profiling/profiling-powm.json --mode bm --seed 0 > expected
 						cmp expected argv
 						test ! -s stdout
 						test ! -s stderr
@@ -721,7 +721,7 @@
 						export ARGV="$PWD/argv"
 						for config in goldilocks truncated hybrid; do
 							PATH="$PWD/bin:$PATH" bash ${./bm} "--verified-$config" --seed 0 > stdout 2> stderr
-							printf '%s\n' develop -c performance-profile run --config "profiling-$config.json" --mode bm --seed 0 > expected
+							printf '%s\n' develop -c performance-profile run --config "profiling/profiling-$config.json" --mode bm --seed 0 > expected
 							cmp expected argv
 							test ! -s stdout
 							test ! -s stderr

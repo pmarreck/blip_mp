@@ -34,7 +34,7 @@ does not establish how much of any timing difference the frame explains.
   existing public entry, and calls the large helper out of line for possible
   reciprocal inputs. The magnitude kernel still applies its exact guard.
 
-`profiling-division-isolation.json` pairs each candidate with the retained
+`profiling/profiling-division-isolation.json` pairs each candidate with the retained
 public entry and ordinary GMP. Input preparation and warmup are outside
 timing. Each timed call checks the complete quotient and remainder. BLIP
 conversion, arithmetic allocation and encoding remain included; GMP uses
@@ -137,8 +137,8 @@ Source SHA-256 remained
 `bd901c5e96f3d0039a7548a817790f1c6c580cc4bc600652193c48ccce4b99aa`.
 The executable SHA-256 was
 `09fcb692f9afe19e31b47fd54779c06831acd0a1d04743a7f3d2587f5d8ed9d4`.
-Reproduce with `./bm --verified-division --config profiling-division-isolation.json`;
-use `profiling-division-isolation-before.json` at its recorded source revision
+Reproduce with `./bm --verified-division --config profiling/profiling-division-isolation.json`;
+use `profiling/profiling-division-isolation-before.json` at its recorded source revision
 for the frozen reference. Historical approval remains a separate owner decision.
 
 ## Signedness

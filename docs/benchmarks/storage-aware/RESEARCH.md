@@ -137,7 +137,7 @@ result remains historical evidence, not a current guarantee.
 ## Verified crossover and allocation probe
 
 `./bm --verified-multiplication` runs the shared measurement engine with
-`profiling-multiplication.json`. Each geometry uses identical fixed positive
+`profiling/profiling-multiplication.json`. Each geometry uses identical fixed positive
 operands for four methods: chunk-reading schoolbook, blocked multiplication,
 public `Mp.mul` with reused buffers, and public `Mp.mul` with newly allocated
 result/scratch buffers. Direct kernel methods use prepared byte storage. All
@@ -185,7 +185,7 @@ approved. Host load at the initial snapshot was 26.29. The source digest stayed
 [The complete selected-process summary](crossover-summary.jsonl) retains all
 192 size/method/affinity rows and their case verdicts. Raw processes and retries
 remain in external history under prefix `blip-mp-multiplication-20261028T041012Z-`
-plus each case name from `profiling-multiplication.json`. The table below shows
+plus each case name from `profiling/profiling-multiplication.json`. The table below shows
 one-CPU direct-kernel mean CPU microseconds, including result verification.
 
 | Longer × shorter bytes | Schoolbook | Blocked |
@@ -241,7 +241,7 @@ before passing with the implementation. This replaces an unnecessary balanced
 product with a linear operation; SIMD changes are deferred while testing that
 algorithmic reduction.
 
-Run `./bm --verified-multiplication --config profiling-short-tail.json` to compare
+Run `./bm --verified-multiplication --config profiling/profiling-short-tail.json` to compare
 `blocked` and `blocked_tail` in the same optimized executable. The one-byte and
 eight-byte tails exercise the candidate; the nine-byte tail controls its unchanged
 fallback. Each uses six shorter lengths, five processes and five samples in
@@ -264,7 +264,7 @@ with 12 CPUs allowed. However, the nine-byte fallback, whose arithmetic is
 unchanged, produced inconclusive cases and apparent differences as large as
 15%. These separate-process observations do not justify production selection.
 
-`profiling-paired-tail.json` therefore measures baseline/candidate/candidate/
+`profiling/profiling-paired-tail.json` therefore measures baseline/candidate/candidate/
 baseline batches within each process. Each reported component is nanoseconds
 per verified product across two batches; the primary engine metric averages
 both components. A deterministic injected-duration test checks order, sample

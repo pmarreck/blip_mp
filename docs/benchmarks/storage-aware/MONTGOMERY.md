@@ -177,7 +177,7 @@ method's CPU/wall components; the primary engine samples average both methods.
 Each method receives a full warmup pass. This controls linear timing drift,
 while nonlinear interference and code-layout effects can still matter.
 
-Run `./bm --verified-powm --config profiling-powm-paired.json`. The method
+Run `./bm --verified-powm --config profiling/profiling-powm-paired.json`. The method
 `powm-paired-squaring-v1` and separate case names preserve the original workload
 history. Its two affinity cohorts use five processes each and 180-second
 per-process deadlines. Deterministic injected batches check order, case ranges,
@@ -195,7 +195,7 @@ product, and the original single-method probe retains its measurement label.
 
 ## Small-width qualification
 
-`profiling-powm-boundary.json` prepares a separate paired sweep at nominal
+`profiling/profiling-powm-boundary.json` prepares a separate paired sweep at nominal
 64, 128, 256, 384, 512, 768, 1024 and 1536 bits. These sizes span the minimum
 Montgomery width and the uncertain smaller-size results. The original
 512/1024/2048/3072 campaigns and labels remain unchanged. The new configuration
@@ -209,7 +209,7 @@ every allowed width, and CLI checks exercise the new 64/128-bit reports. The
 complete native suite passed with 13,231 integration GMP comparisons in 89
 seconds of mixed Nix preparation/check time; production build and all-system
 evaluation passed. No measurements or production threshold follow from these
-checks alone. Run `./bm --verified-powm --config profiling-powm-boundary.json`
+checks alone. Run `./bm --verified-powm --config profiling/profiling-powm-boundary.json`
 after the first paired sweep has established the candidate's behavior.
 
 ## Paired public result

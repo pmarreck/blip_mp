@@ -6,6 +6,9 @@
 #
 # Usage:
 #   ./bm --verified-resident [engine options] # separate native calls, BLIP transfer and round trips
+#   ./bm --verified-resident-audit [engine options] # full December 2026 audit (mul/edge/div/inv/inv_fresh)
+#   ./bm --verified-resident-noasm [engine options] # verified resident ops vs portable C GMP (--disable-assembly)
+#   ./bm --verified-small-signed [engine options] # verified small signed i64 vs promoted i128 probe
 #   ./bm --verified-add [engine options] # verified CPU/wall immediate-add probes
 #   ./bm --verified-inverse [engine options] # GMP-verified inverse algorithm probes
 #   ./bm --verified-division [engine options] # GMP-verified division kernel probes
@@ -39,40 +42,61 @@ if [ "${1:-}" = "--verified-resident" ]; then
 	probe=$(nix build --no-link --print-out-paths .#resident-probe) || exit 1
 	engine=$(nix build --no-link --print-out-paths .#profile) || exit 1
 	export PATH="$probe/bin:$PATH"
-	exec "$engine/bin/performance-profile" run --config profiling-resident.json --mode bm "$@"
+	exec "$engine/bin/performance-profile" run --config profiling/profiling-resident.json --mode bm "$@"
+fi
+if [ "${1:-}" = "--verified-resident-audit" ]; then
+	shift
+	probe=$(nix build --no-link --print-out-paths .#resident-probe) || exit 1
+	engine=$(nix build --no-link --print-out-paths .#profile) || exit 1
+	export PATH="$probe/bin:$PATH"
+	exec "$engine/bin/performance-profile" run --config profiling/profiling-resident-audit.json --mode bm "$@"
+fi
+if [ "${1:-}" = "--verified-resident-noasm" ]; then
+	shift
+	probe=$(nix build --no-link --print-out-paths .#resident-probe-noasm) || exit 1
+	engine=$(nix build --no-link --print-out-paths .#profile) || exit 1
+	export PATH="$probe/bin:$PATH"
+	exec "$engine/bin/performance-profile" run --config profiling/profiling-resident-noasm.json --mode bm "$@"
+fi
+if [ "${1:-}" = "--verified-small-signed" ]; then
+	shift
+	probe=$(nix build --no-link --print-out-paths .#small-signed-probe) || exit 1
+	engine=$(nix build --no-link --print-out-paths .#profile) || exit 1
+	export PATH="$probe/bin:$PATH"
+	exec "$engine/bin/performance-profile" run --config profiling/profiling-small-signed.json --mode bm "$@"
 fi
 if [ "${1:-}" = "--verified-add" ]; then
 	shift
-	exec nix develop -c performance-profile run --mode bm "$@"
+	exec nix develop -c performance-profile run --config profiling/profiling.json --mode bm "$@"
 fi
 if [ "${1:-}" = "--verified-inverse" ]; then
 	shift
-	exec nix develop -c performance-profile run --config profiling-inverse.json --mode bm "$@"
+	exec nix develop -c performance-profile run --config profiling/profiling-inverse.json --mode bm "$@"
 fi
 if [ "${1:-}" = "--verified-division" ]; then
 	shift
-	exec nix develop -c performance-profile run --config profiling-division.json --mode bm "$@"
+	exec nix develop -c performance-profile run --config profiling/profiling-division.json --mode bm "$@"
 fi
 if [ "${1:-}" = "--verified-multiplication" ]; then
 	shift
-	exec nix develop -c performance-profile run --config profiling-multiplication.json --mode bm "$@"
+	exec nix develop -c performance-profile run --config profiling/profiling-multiplication.json --mode bm "$@"
 fi
 if [ "${1:-}" = "--verified-goldilocks" ]; then
 	shift
-	exec nix develop -c performance-profile run --config profiling-goldilocks.json --mode bm "$@"
+	exec nix develop -c performance-profile run --config profiling/profiling-goldilocks.json --mode bm "$@"
 fi
 if [ "${1:-}" = "--verified-truncated" ]; then
 	shift
-	exec nix develop -c performance-profile run --config profiling-truncated.json --mode bm "$@"
+	exec nix develop -c performance-profile run --config profiling/profiling-truncated.json --mode bm "$@"
 fi
 if [ "${1:-}" = "--verified-hybrid" ]; then
 	shift
-	exec nix develop -c performance-profile run --config profiling-hybrid.json --mode bm "$@"
+	exec nix develop -c performance-profile run --config profiling/profiling-hybrid.json --mode bm "$@"
 fi
 
 if [ "${1:-}" = "--verified-powm" ]; then
 	shift
-	exec nix develop -c performance-profile run --config profiling-powm.json --mode bm "$@"
+	exec nix develop -c performance-profile run --config profiling/profiling-powm.json --mode bm "$@"
 fi
 
 mode="full"

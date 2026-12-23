@@ -30,7 +30,7 @@ stages at lengths 1–64. Forty additional centered products match GMP across
 packing, zero, dense-carry and one-point-transform boundaries. The codec,
 transform and product tests each failed against their empty implementations.
 
-Run `./bm --verified-goldilocks --config profiling-centered.json` for complete
+Run `./bm --verified-goldilocks --config profiling/profiling-centered.json` for complete
 products at 1024, 16384, 65536, 100000, 131072 and 262144 bytes per operand.
 The `gold-centered-products-v1` mode compares positive radix-2, positive fused
 and centered fused products using rotating ABCCBA batches. Each sample retains
@@ -83,7 +83,7 @@ The bounded follow-up adds a direct `0x88` header check before variable-length
 sign extension. Short canonical encodings retain the existing decoder. Its
 `centered_fast` probe mode compares positive fused, original centered fused and
 the common-header variant on identical inputs. Run
-`./bm --verified-goldilocks --config profiling-centered-fast.json`; it uses
+`./bm --verified-goldilocks --config profiling/profiling-centered-fast.json`; it uses
 the same sizes, process/sample counts and deadlines with a distinct
 `gold-centered-common-header-v1` definition. This tests decoding cost; production
 storage remains unchanged.

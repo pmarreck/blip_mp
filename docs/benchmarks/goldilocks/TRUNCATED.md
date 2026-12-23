@@ -206,8 +206,8 @@ to 0.942. At 131073 bytes that range was 0.570–0.625. Nearly full transforms
 still lost at the median. This supports testing a fill-ratio dispatch rather
 than selecting the combined layout for every size.
 
-The next sweep uses `profiling-hybrid-boundary.json` through
-`./bm --verified-hybrid --config profiling-hybrid-boundary.json`. It samples
+The next sweep uses `profiling/profiling-hybrid-boundary.json` through
+`./bm --verified-hybrid --config profiling/profiling-hybrid-boundary.json`. It samples
 three-quarter through nearly-full transforms at two lengths, including both
 sides of seven-eighths occupancy. That threshold is a hypothesis to test, not
 an accepted crossover. The separate boundary cases use 120-second per-process
